@@ -1,0 +1,55 @@
+/** Tiny fetch wrapper for the /api endpoints. Throws Error(message) on failure. */
+async function req(path, opts = {}) {
+  const res = await fetch(path, {
+    headers: { 'Content-Type': 'application/json', ...(opts.headers || {}) },
+    ...opts,
+  });
+  const text = await res.text();
+  let data = null;
+  try { data = JSON.parse(text); } catch { data = { error: text }; }
+  if (!res.ok) throw new Error((data && data.error) || `Request failed (${res.status})`);
+  return data;
+}
+
+export const api = {
+  getState: () => req('/api/state'),
+  getPublicEvent: (token) => req(`/api/public-event?token=${encodeURIComponent(token)}`),
+  reserve: (body) => req('/api/reserve', { method: 'POST', body: JSON.stringify(body) }),
+
+  createEvent: (body) => req('/api/events', { method: 'POST', body: JSON.stringify(body) }),
+  listAdminEvents: (email) => req(`/api/admin/events?creatorEmail=${encodeURIComponent(email)}`),
+  listCopyable: (email) => req(`/api/admin/copyable-events?creatorEmail=${encodeURIComponent(email)}`),
+  verifyPin: (id, pin) => req(`/api/admin/events/${id}/verify-pin`, { method: 'POST', body: JSON.stringify({ pin }) }),
+  getAdminEvent: (id, pin) => req(`/api/admin/events/${id}?pin=${encodeURIComponent(pin)}`),
+  updateEvent: (id, body) => req(`/api/admin/events/${id}`, { method: 'PATCH', body: JSON.stringify(body) }),
+  deleteEvent: (id, pin) => req(`/api/admin/events/${id}`, { method: 'DELETE', body: JSON.stringify({ pin }) }),
+  setReleased: (id, pin, released) =>
+    req(`/api/admin/events/${id}/release`, { method: 'POST', body: JSON.stringify({ pin, released }) }),
+  addDish: (id, pin, body) =>
+    req(`/api/admin/events/${id}/dishes`, { method: 'POST', body: JSON.stringify({ pin, ...body }) }),
+  updateDish: (dishId, pin, body) =>
+    req(`/api/admin/dishes/${dishId}`, { method: 'PATCH', body: JSON.stringify({ pin, ...body }) }),
+  deleteDish: (dishId, pin) =>
+    req(`/api/admin/dishes/${dishId}`, { method: 'DELETE', body: JSON.stringify({ pin }) }),
+  copyMenu: (id, pin, fromEventId) =>
+    req(`/api/admin/events/${id}/copy-menu`, { method: 'POST', body: JSON.stringify({ pin, fromEventId }) }),
+  getSignupSheet: (id, pin) =>
+    req(`/api/admin/events/${id}/signup-sheet?pin=${encodeURIComponent(pin)}`),
+  signupSheetPdfUrl: (id, pin) =>
+    `/api/admin/events/${id}/signup-sheet.pdf?pin=${encodeURIComponent(pin)}`,
+  clearReservation: (reservationId, eventId, pin) =>
+    req(`/api/admin/reservations/${reservationId}/clear`, {
+      method: 'POST',
+      body: JSON.stringify({ eventId, pin }),
+    }),
+  preassign: (id, pin, body) =>
+    req(`/api/admin/events/${id}/preassign`, { method: 'POST', body: JSON.stringify({ pin, ...body }) }),
+};
+
+/** Balloon colors, one per dish (by dish index). */
+export const DISH_COLORS = ['#e63946', '#2a9d8f', '#f4a261', '#4361ee', '#9b5de5', '#f15bb5', '#00b4d8', '#ef476f'];
+
+export function dishColor(dishes, dishId) {
+  const idx = dishes.findIndex((d) => d.id === dishId);
+  return DISH_COLORS[Math.max(0, idx) % DISH_COLORS.length];
+}
