@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { api } from './api';
+import { api, floatSpeedLabel } from './api';
 import BalloonField from './components/BalloonField.jsx';
 import ReserveForm from './components/ReserveForm.jsx';
 import AdminPanel from './components/AdminPanel.jsx';
@@ -83,7 +83,9 @@ export default function App() {
       <header className="app-header">
         <div>
           <img src="/logo.png" alt="Kittiyaal-Ooty logo" className="site-logo" />
-          <p className="tagline">Pop a balloon, save your serving.</p>
+          <p className="tagline" lang="ml">
+            വെയ്ക്കെടാ വെടി
+          </p>
         </div>
         <button type="button" className="admin-btn" onClick={() => setMode('admin')}>
           Admin
@@ -124,8 +126,17 @@ export default function App() {
           {event.event_date && <p className="muted">{event.event_date}</p>}
           {event.location && <p className="muted">{event.location}</p>}
           {event.notes && <p>{event.notes}</p>}
+          <p className="muted">
+            {event.servings_per_person > 1
+              ? `Each person can sign up for up to ${event.servings_per_person} servings at this event (across all dishes).`
+              : 'One serving per person at this event.'}
+          </p>
 
-          <BalloonField dishes={event.dishes} onPop={(dish) => setSelectedDish(dish)} />
+          <BalloonField
+            dishes={event.dishes}
+            onPop={(dish) => setSelectedDish(dish)}
+            pinnedDishId={selectedDish ? selectedDish.id : null}
+          />
 
           <details className="list-view">
             <summary>See the menu as a list</summary>
@@ -139,14 +150,10 @@ export default function App() {
                       {' '}
                       · {d.remaining} of {d.total_servings} left
                     </span>
+                    <span className="speed-tag" title="How fast this dish's balloons float">
+                      Float: {floatSpeedLabel(d.float_speed)}
+                    </span>
                   </div>
-                  <button
-                    type="button"
-                    disabled={d.remaining <= 0}
-                    onClick={() => setSelectedDish(d)}
-                  >
-                    {d.remaining <= 0 ? 'Sold out' : 'Reserve'}
-                  </button>
                 </li>
               ))}
             </ul>
@@ -157,6 +164,7 @@ export default function App() {
               eventId={event.id}
               dish={selectedDish}
               dishes={event.dishes}
+              servingsPerPerson={event.servings_per_person}
               onClose={() => setSelectedDish(null)}
               onBooked={() => {
                 setNotice(`You're booked for ${selectedDish.name}.`);

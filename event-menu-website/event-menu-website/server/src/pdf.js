@@ -1,7 +1,8 @@
 /**
  * Sign-up sheet PDF generation (pdfkit).
  * One section per dish: dish name, servings reserved/total, then one row
- * per sign-up (name, email, phone, sign-up time).
+ * per sign-up (name, phone, email if given, sign-up time) — phone first,
+ * since the phone number is the guest's identity.
  */
 'use strict';
 
@@ -34,6 +35,7 @@ function buildSignupSheetPdf(event, dishes) {
     if (event.event_date) doc.fontSize(11).text(`Date: ${event.event_date}`);
     if (event.location) doc.fontSize(11).text(`Location: ${event.location}`);
     doc.fontSize(11).text(`Generated: ${new Date().toLocaleString()}`);
+    doc.fontSize(11).text(`Servings per person: ${Math.max(1, Number(event.servings_per_person) || 1)}`);
     doc.moveDown();
 
     let totalReserved = 0;
@@ -51,8 +53,8 @@ function buildSignupSheetPdf(event, dishes) {
         dish.reservations.forEach((r, i) => {
           const parts = [];
           if (r.name) parts.push(r.name);
-          parts.push(r.email);
           if (r.phone) parts.push(r.phone);
+          if (r.email) parts.push(r.email);
           parts.push(fmtDate(r.created_at));
           doc.fontSize(11).text(`${i + 1}.  ${parts.join('   •   ')}`);
         });

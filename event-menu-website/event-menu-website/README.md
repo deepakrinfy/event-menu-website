@@ -2,8 +2,10 @@
 
 A standalone website for creating events with a menu of dishes, where
 guests reserve a serving by popping a floating balloon — or by firing a
-cannon at it. One dish per guest, enforced in the database, so a dish can
-never be overbooked even if two people sign up at the same moment.
+cannon at it. Each person may sign up for up to the event's
+**servings per person** (set by the admin when creating the event,
+default 1) across all dishes, enforced in the database by phone number,
+so a dish can never be overbooked even if two people sign up at the same moment.
 
 This is the self-hosted version of the app: one service (Express + a
 React front-end built to static files) plus a Postgres database. There is
@@ -15,46 +17,77 @@ artwork, stored at `client/public/logo.png` (shown in the page header
 and used as the browser-tab icon). To change it, replace that file with
 another PNG of the same name and rebuild.
 
+**Motto:** the site motto is "വെയ്ക്കെടാ വെടി" in Malayalam script, shown
+in bold directly below the logo in the page header on every view.
+
 ## What it does
 
-- **Events** — create with a name, date, location, notes, your email, and a
-  per-event admin PIN. Events start **locked and hidden** until you release
-  them. Each event has a guest link like
+- **Events** — create with a name, date, location, notes, your email, a
+  per-event admin PIN, and **servings per person** (how many servings
+  one person may sign up for across all dishes at the event — default
+  1, changeable later from "Edit event details"). Events start **locked
+  and hidden** until you release them. Each event has a guest link like
   `https://your-site/?event=Kx7Qv2mR9tYpL4sW8nZ3aQ`. The link holds a
   random 22-character reference — no event name, no number — so it cannot
   be guessed; only someone who has the link can open that event.
+- **Float speed** — every dish has a float speed (Normal, Fast, or Very
+  fast) that sets how quickly its balloons rise. The admin picks it when
+  adding a dish and can change it instantly from the "Float speed"
+  dropdown on any dish in the admin dish list. Copying a menu keeps each
+  dish's speed. Guests see the speed in the list view.
 - **Guest links stay private until release** — opening a link before release
   shows only a "not yet released" notice. No event name, no menu, nothing.
 - **Balloon game (guest view)** — one balloon per remaining serving, each
-  labelled with its dish name. Balloons float in from the bottom, rise at
-  their own random speed (about 9–26 seconds), drift and zigzag, fly off
-  the top, then reappear. At most 6 are on screen at once; when more
-  servings exist, sets rotate about every 15 seconds. Hovering or touching
-  a balloon pauses it so it can be tapped.
+  labelled with its dish name. Balloons float in from the bottom, rise,
+  fly off the top, then reappear. Each dish has its own **float speed** —
+  Normal (13–20s to rise), Fast (7.5–11.5s) or Very fast (3.4–5.8s, much
+  harder to tap or shoot) — set by the admin per dish, and shown to guests
+  in the list view. Balloons spread out in separate lanes across the sky,
+  start at staggered heights, and their sideways drift and wander are
+  capped to the slack inside each balloon's own lane, so they never
+  overlap — even on a phone, where only 3 balloons float at a time (4 on
+  small tablets, 6 on wider screens) and balloons are slightly smaller.
+  Float start times are staggered evenly so they can't bunch together.
+  When more servings exist, sets rotate about every 15 seconds, and a
+  note under the sky says how many balloons are floating on the current
+  screen size. Hovering or touching a balloon pauses it so it can be
+  tapped. While a dish's sign-up form is open, one of that dish's
+  balloons stays pinned in the sky, so the dish never disappears from
+  view mid-sign-up.
 - **Cannon game** — a cannon sits at the bottom of the balloon panel. Drag
   it across the screen (or use the slider, arrow buttons, or arrow keys),
   aim with the dashed line, and hit **Fire**. The bullet pops the first
   balloon it touches. A miss tells you to re-aim. Tapping balloons
   directly still works.
 - **Reservations** — popping a balloon opens a form that shows the dish
-  (color, name, description, servings left) plus name, email and phone fields.
-  **One dish per email per event**, enforced by a database unique index,
-  case-insensitive. Sold-out dishes reject new sign-ups. Reservations run
-  inside a database transaction with the dish row locked, so concurrent
-  sign-ups can never push a dish past its servings — the loser gets a
-  "sold out" message.
+  (color, name, description, servings left) plus name, phone, and an
+  optional email. **Phone is required and is what identifies a guest**:
+  the number is normalized before counting, so `+1 (412) 555-0134` and
+  `412-555-0134` count as the same person. One person may hold at most
+  the event's **servings per person** servings across all dishes,
+  enforced by the app and by a database trigger
+  (`reservations_per_person_cap`). Sold-out dishes reject new sign-ups.
+  Reservations run inside a database transaction with the dish row
+  locked, and a database trigger (`reservations_servings_cap`) aborts
+  any insert that would push a dish past its servings, so concurrent
+  sign-ups can never overbook a dish — the loser gets a "sold out"
+  message. The sign-up sheet and its PDF list each guest phone-first.
 - **Admin** — enter your creator email to see **only the events you
   created**. Unlock an event with its own PIN to edit it, add/edit/delete
-  dishes, release or lock it, view the sign-up sheet grouped by dish,
+  dishes (including each dish's float speed — Normal, Fast, or Very fast),
+  release or lock it, view the sign-up sheet grouped by dish,
   download the sign-up sheet as a **PDF**, and **clear a sign-up** (which
   frees that serving back onto the menu). You can also **preassign a dish**
-  to someone by name and email (phone optional) — it counts as a real
-  reservation, takes a serving, and works even before the event is released.
+  to someone by name and phone (email optional) — it counts as a real
+  reservation, takes a serving, follows the same servings-per-person
+  limit, and works even before the event is released.
   You can also **copy a menu**
   from one of your own previous events, when creating a new event or into
   an existing one. Copying across different emails is blocked server-side.
 - **List view** — a collapsed "See the menu as a list" alternative to the
-  balloons, for guests who prefer it.
+  balloons, for guests who prefer it. It is view-only: it shows each dish
+  with its description, float speed, and servings left, but has no reserve
+  option — guests sign up only by popping a balloon or firing the cannon.
 
 ## Technology stack
 
@@ -215,6 +248,8 @@ to your database.
 
 - Create an event: **Admin → enter your email → Show my events →
   Create a new event**. Set the event's own PIN at creation (min 4 chars).
+  Set **Servings per person** if guests may take more than one serving
+  (default 1); change it later from "Edit event details".
 - Reuse a menu: in the create form, pick one of your previous events from
   "Copy a menu…", or on an existing event use "Copy a menu from one of
   your previous events".
@@ -242,17 +277,17 @@ All under `/api` on the same origin. Admin routes need the event's PIN
 |---|---|
 | `GET /api/state` | Released events with dishes + servings left |
 | `GET /api/public-event?token=` | One event by its share token, only if released — otherwise `not_released` |
-| `POST /api/reserve` | Reserve a serving (`eventId, dishId, email, phone`) |
-| `POST /api/events` | Create event (`name, creatorEmail, pin`, optional `copyFromEventId`) |
+| `POST /api/reserve` | Reserve a serving (`eventId, dishId, name, phone`, optional `email`) |
+| `POST /api/events` | Create event (`name, creatorEmail, pin`, optional `copyFromEventId`, `servingsPerPerson` — default `1`) |
 | `GET /api/admin/events?creatorEmail=` | Only that email's events |
 | `GET /api/admin/copyable-events?creatorEmail=` | That email's previous events with dishes |
 | `POST /api/admin/events/:id/verify-pin` | Check an event PIN |
 | `GET /api/admin/events/:id?pin=` | Event + dishes for managing |
-| `PATCH /api/admin/events/:id` | Edit event details |
+| `PATCH /api/admin/events/:id` | Edit event details (incl. `servingsPerPerson`) |
 | `DELETE /api/admin/events/:id` | Delete event + dishes + sign-ups |
 | `POST /api/admin/events/:id/release` | Release / lock |
-| `POST /api/admin/events/:id/dishes` | Add a dish |
-| `PATCH /api/admin/dishes/:id` | Edit a dish (servings never below reserved) |
+| `POST /api/admin/events/:id/dishes` | Add a dish (`name, totalServings`, optional `description, floatSpeed` — `normal`/`fast`/`very_fast`, default `normal`) |
+| `PATCH /api/admin/dishes/:id` | Edit a dish (servings never below reserved; `floatSpeed` validated the same way) |
 | `DELETE /api/admin/dishes/:id` | Delete a dish |
 | `POST /api/admin/events/:id/copy-menu` | Copy a menu from your own previous event |
 | `GET /api/admin/events/:id/signup-sheet?pin=` | Sign-up sheet JSON, grouped by dish |
@@ -271,9 +306,11 @@ All under `/api` on the same origin. Admin routes need the event's PIN
   There is no reset: keep the PIN somewhere safe when you create an event.
 - **A guest link shows "not yet released"** — the admin hasn't released
   that event yet. Release it from the admin panel.
-- **"This email already has a reservation…"** — one dish per email per
-  event. The guest can ask the admin to clear their existing sign-up, then
-  reserve a different dish.
+- **"This phone number already has a reservation…"** — one person can
+  only hold up to the event's servings-per-person servings (default 1),
+  counted by phone number across all dishes. The guest can ask the admin
+  to clear one of their existing sign-ups, or the admin can raise the
+  event's servings per person from "Edit event details".
 
 ## Security notes
 

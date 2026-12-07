@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { api } from '../api';
+import { api, FLOAT_SPEEDS } from '../api';
 
 /** Small "Copy link" button with a brief Copied confirmation. */
 function CopyButton({ text }) {
@@ -110,6 +110,10 @@ export default function AdminPanel({ onBack }) {
               </span>
               {ev.event_date && <span className="muted"> · {ev.event_date}</span>}
               {ev.location && <span className="muted"> · {ev.location}</span>}
+              <span className="muted">
+                {' '}
+                · {ev.servings_per_person || 1} serving{ev.servings_per_person > 1 ? 's' : ''} per person
+              </span>
             </div>
             {openId === ev.id ? (
               <ManageEvent
@@ -158,6 +162,7 @@ function CreateEventForm({ creatorEmail, onCreated }) {
   const [date, setDate] = useState('');
   const [location, setLocation] = useState('');
   const [notes, setNotes] = useState('');
+  const [servingsPerPerson, setServingsPerPerson] = useState(1);
   const [pin, setPin] = useState('');
   const [copyFrom, setCopyFrom] = useState('');
   const [copyable, setCopyable] = useState([]);
@@ -186,6 +191,7 @@ function CreateEventForm({ creatorEmail, onCreated }) {
         notes,
         creatorEmail,
         pin,
+        servingsPerPerson: Number(servingsPerPerson),
         copyFromEventId: copyFrom ? Number(copyFrom) : undefined,
       });
       const url = `${window.location.origin}/?event=${res.event.share_token}`;
@@ -194,6 +200,7 @@ function CreateEventForm({ creatorEmail, onCreated }) {
       setDate('');
       setLocation('');
       setNotes('');
+      setServingsPerPerson(1);
       setPin('');
       setCopyFrom('');
       onCreated();
@@ -226,6 +233,17 @@ function CreateEventForm({ creatorEmail, onCreated }) {
         <label>
           Notes
           <input value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="Anything guests should know" />
+        </label>
+        <label>
+          Servings per person (across all dishes — 1 by default)
+          <input
+            type="number"
+            min={1}
+            required
+            value={servingsPerPerson}
+            onChange={(e) => setServingsPerPerson(e.target.value)}
+            aria-label="Servings per person"
+          />
         </label>
         <label>
           Your email (creator)
@@ -281,8 +299,8 @@ function ManageEvent({ eventId, pin, onClose, onChanged, onMsg }) {
   const [sheet, setSheet] = useState(null);
   const [copyable, setCopyable] = useState([]);
   const [copyFrom, setCopyFrom] = useState('');
-  const [edit, setEdit] = useState({ name: '', date: '', location: '', notes: '' });
-  const [newDish, setNewDish] = useState({ name: '', description: '', totalServings: '' });
+  const [edit, setEdit] = useState({ name: '', date: '', location: '', notes: '', servingsPerPerson: 1 });
+  const [newDish, setNewDish] = useState({ name: '', description: '', totalServings: '', floatSpeed: 'normal' });
   const [dishEdits, setDishEdits] = useState({});
   const [preassign, setPreassign] = useState({ dishId: '', name: '', email: '', phone: '' });
 
@@ -295,6 +313,7 @@ function ManageEvent({ eventId, pin, onClose, onChanged, onMsg }) {
         date: data.event.event_date || '',
         location: data.event.location || '',
         notes: data.event.notes || '',
+        servingsPerPerson: data.event.servings_per_person || 1,
       });
     } catch (err) {
       setError(err.message);
@@ -342,6 +361,12 @@ function ManageEvent({ eventId, pin, onClose, onChanged, onMsg }) {
         Guest link: <code>{guestLink}</code>{' '}
         <CopyButton text={guestLink} />
         {!event.released && <em>(shows nothing until you release it)</em>}
+      </p>
+      <p className="muted">
+        Servings per person: <strong>{event.servings_per_person || 1}</strong>
+        {event.servings_per_person > 1
+          ? ' — each guest can sign up for up to that many servings across all dishes, identified by phone number.'
+          : ' — each guest can sign up for one serving, identified by phone number.'}
       </p>
 
       {error && (
@@ -418,6 +443,16 @@ function ManageEvent({ eventId, pin, onClose, onChanged, onMsg }) {
             Notes
             <input value={edit.notes} onChange={(e) => setEdit({ ...edit, notes: e.target.value })} />
           </label>
+          <label>
+            Servings per person (across all dishes)
+            <input
+              type="number"
+              min={1}
+              required
+              value={edit.servingsPerPerson}
+              onChange={(e) => setEdit({ ...edit, servingsPerPerson: e.target.value })}
+            />
+          </label>
           <button type="submit">Save details</button>
         </form>
       </details>
@@ -452,6 +487,27 @@ function ManageEvent({ eventId, pin, onClose, onChanged, onMsg }) {
                     }
                     aria-label={`Servings for ${d.name}`}
                   />
+                  <label className="muted">
+                    Float speed
+                    <select
+                      value={d.float_speed || 'normal'}
+                      onChange={async (e) => {
+                        try {
+                          await api.updateDish(d.id, pin, { floatSpeed: e.target.value });
+                          refresh();
+                        } catch (err) {
+                          setError(err.message);
+                        }
+                      }}
+                      aria-label={`Float speed for ${d.name}`}
+                    >
+                      {FLOAT_SPEEDS.map((f) => (
+                        <option key={f.value} value={f.value}>
+                          {f.label}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
                   <button
                     type="button"
                     onClick={async () => {
@@ -497,8 +553,9 @@ function ManageEvent({ eventId, pin, onClose, onChanged, onMsg }) {
                 name: newDish.name,
                 description: newDish.description,
                 totalServings: Number(newDish.totalServings),
+                floatSpeed: newDish.floatSpeed,
               });
-              setNewDish({ name: '', description: '', totalServings: '' });
+              setNewDish({ name: '', description: '', totalServings: '', floatSpeed: 'normal' });
               refresh();
             } catch (err) {
               setError(err.message);
@@ -527,6 +584,20 @@ function ManageEvent({ eventId, pin, onClose, onChanged, onMsg }) {
             placeholder="Servings"
             aria-label="New dish servings"
           />
+          <label className="muted">
+            Float speed
+            <select
+              value={newDish.floatSpeed}
+              onChange={(e) => setNewDish({ ...newDish, floatSpeed: e.target.value })}
+              aria-label="New dish float speed"
+            >
+              {FLOAT_SPEEDS.map((f) => (
+                <option key={f.value} value={f.value}>
+                  {f.label}
+                </option>
+              ))}
+            </select>
+          </label>
           <button type="submit">Add dish</button>
         </form>
       </section>
@@ -565,7 +636,8 @@ function ManageEvent({ eventId, pin, onClose, onChanged, onMsg }) {
         <h4>Preassign a dish</h4>
         <p className="muted">
           Hold a serving for someone by name — it counts as a real reservation, takes a serving,
-          and follows the one-dish-per-email rule. Works even before the event is released.
+          and follows the servings-per-person limit (by phone number). Works even before the event
+          is released. Phone is required; email is optional.
         </p>
         <form
           className="inline-form"
@@ -610,18 +682,18 @@ function ManageEvent({ eventId, pin, onClose, onChanged, onMsg }) {
           />
           <input
             type="email"
-            required
             value={preassign.email}
             onChange={(e) => setPreassign({ ...preassign, email: e.target.value })}
-            placeholder="Their email"
-            aria-label="Their email"
+            placeholder="Their email (optional)"
+            aria-label="Their email (optional)"
           />
           <input
             type="tel"
+            required
             value={preassign.phone}
             onChange={(e) => setPreassign({ ...preassign, phone: e.target.value })}
-            placeholder="Phone (optional)"
-            aria-label="Phone (optional)"
+            placeholder="Phone (required)"
+            aria-label="Phone (required)"
           />
           <button type="submit">Preassign</button>
         </form>
@@ -651,8 +723,8 @@ function ManageEvent({ eventId, pin, onClose, onChanged, onMsg }) {
                     {d.reservations.map((r) => (
                       <li key={r.id}>
                         {r.name && <strong>{r.name}</strong>}{' '}
-                        {r.email}
-                        {r.phone ? ` · ${r.phone}` : ''}{' '}
+                        {r.phone}
+                        {r.email ? ` · ${r.email}` : ''}{' '}
                         <button
                           type="button"
                           className="link-btn danger-text"

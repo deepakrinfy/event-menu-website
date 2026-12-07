@@ -18,7 +18,7 @@ require('dotenv').config();
 const path = require('path');
 const express = require('express');
 const db = require('./db');
-const { newShareToken } = db;
+const { newShareToken, normalizePhone } = db;
 const { hashPin, verifyPin } = require('./pin');
 const { buildSignupSheetPdf } = require('./pdf');
 
@@ -36,6 +36,46 @@ app.use(express.json());
 
 const normEmail = (v) => String(v || '').trim().toLowerCase();
 const isEmail = (v) => /.+@.+\..+/.test(String(v || '').trim());
+
+/**
+ * A phone number is valid when it has at least 7 digits after
+ * normalization — anything shorter (including a string with no digits
+ * at all, like "abc") normalizes to nothing usable and must be rejected
+ * before it can be stored as an identity.
+ */
+const isPhone = (v) => normalizePhone(v).length >= 7;
+
+/** Per-dish balloon float speed. Stored on the dish, not the event. */
+const FLOAT_SPEEDS = ['normal', 'fast', 'very_fast'];
+function floatSpeedFrom(body) {
+  if (body.floatSpeed === undefined) return 'normal';
+  const v = String(body.floatSpeed);
+  if (!FLOAT_SPEEDS.includes(v)) {
+    throw httpError(400, 'Float speed must be normal, fast or very_fast.');
+  }
+  return v;
+}
+
+/** Servings one person may sign up for at an event. Default 1, minimum 1. */
+function servingsPerPersonFrom(body) {
+  if (body.servingsPerPerson === undefined || body.servingsPerPerson === null || body.servingsPerPerson === '') {
+    return 1;
+  }
+  const v = Number(body.servingsPerPerson);
+  if (!Number.isInteger(v) || v < 1) {
+    throw httpError(400, 'Servings per person must be a whole number of at least 1.');
+  }
+  return v;
+}
+
+/** Email is optional on sign-ups now; when given it must look like an email. */
+function optionalEmailFrom(body) {
+  const email = normEmail(body.email);
+  if (email && !isEmail(email)) {
+    throw httpError(400, 'That email address does not look valid — leave it blank or fix it.');
+  }
+  return email;
+}
 
 function httpError(status, message) {
   const err = new Error(message);
@@ -88,10 +128,13 @@ async function reservationsForDish(dishId) {
  * Insert one reservation inside a transaction (q is the transactional
  * query fn). Shared by guest sign-ups and admin preassignments so both
  * follow the same rules: dish must belong to the event, the dish must
- * not be sold out, and one dish per email per event (UNIQUE index).
- * Guest sign-ups additionally require the event to be released;
- * preassignments deliberately skip that check, so an admin can hold
- * servings for people before the event is released.
+ * not be sold out, and one person — identified by their normalized
+ * phone number — may hold at most the event's servings_per_person
+ * servings across ALL dishes at the event (email is optional and is
+ * not used for the limit). Guest sign-ups additionally require the
+ * event to be released; preassignments deliberately skip that check,
+ * so an admin can hold servings for people before the event is
+ * released.
  */
 async function insertReservation(q, { eventId, dishId, email, phone, name, requireReleased }) {
   const dishRows = await q(`SELECT * FROM dishes WHERE id = $1 ${FOR_UPDATE}`, [dishId]);
@@ -108,17 +151,48 @@ async function insertReservation(q, { eventId, dishId, email, phone, name, requi
   const countRow = await q('SELECT COUNT(*) AS n FROM reservations WHERE dish_id = $1', [dishId]);
   const reserved = Number(countRow.rows[0].n);
   if (reserved >= dish.total_servings) throw httpError(409, 'Sorry — this dish is sold out.');
+  // Per-person limit, by normalized phone number, across all dishes.
+  const phoneNorm = normalizePhone(phone);
+  const limit = event.servings_per_person || 1;
+  const personRow = await q(
+    'SELECT COUNT(*) AS n FROM reservations WHERE event_id = $1 AND phone_norm = $2',
+    [eventId, phoneNorm]
+  );
+  if (Number(personRow.rows[0].n) >= limit) {
+    throw httpError(
+      409,
+      limit === 1
+        ? 'This phone number already has a reservation at this event — one serving per person.'
+        : `This phone number already has ${limit} servings at this event — that is the limit per person.`
+    );
+  }
   try {
     const ins = await q(
-      'INSERT INTO reservations (event_id, dish_id, email, name, phone) VALUES ($1, $2, $3, $4, $5) RETURNING *',
-      [eventId, dishId, email, name, phone]
+      'INSERT INTO reservations (event_id, dish_id, email, name, phone, phone_norm) VALUES ($1, $2, $3, $4, $5, $6) RETURNING *',
+      [eventId, dishId, email || null, name, phone, phoneNorm]
     );
     return db.normReservation(ins.rows[0]);
   } catch (err) {
-    if (err.code === '23505' || /UNIQUE constraint failed/i.test(err.message || '')) {
+    // Database-level servings cap (trigger reservations_servings_cap):
+    // the database itself refused the insert because the dish is full.
+    // This fires if app code was bypassed or two sign-ups raced past
+    // the pre-insert count check — map it to the usual sold-out reply.
+    // (Both Postgres triggers raise P0001, so the message — not the
+    // code — tells them apart.)
+    if (/DISH_SOLD_OUT/.test(err.message || '')) {
+      throw httpError(409, 'Sorry — this dish is sold out.');
+    }
+    // Database-level per-person cap (trigger
+    // reservations_per_person_cap): the database itself refused the
+    // insert because this phone number is already at the event's
+    // servings-per-person limit — same as the app-level check above,
+    // for inserts that bypassed app code or raced past it.
+    if (/PER_PERSON_LIMIT/.test(err.message || '')) {
       throw httpError(
         409,
-        'This email already has a reservation for another dish at this event — one dish per guest.'
+        limit === 1
+          ? 'This phone number already has a reservation at this event — one serving per person.'
+          : `This phone number already has ${limit} servings at this event — that is the limit per person.`
       );
     }
     throw err;
@@ -175,20 +249,22 @@ app.get('/api/public-event', async (req, res, next) => {
 /**
  * Reserve one serving. Concurrency-safe: the whole check+insert runs in a
  * transaction with the dish row locked, so two simultaneous sign-ups can
- * never push a dish past its servings. One dish per email per event is
- * enforced by the UNIQUE(event_id, email) index on top of that.
+ * never push a dish past its servings. One person — identified by their
+ * phone number, normalized — may hold at most the event's
+ * servings_per_person servings across all dishes, enforced by the app
+ * and by the database trigger reservations_per_person_cap. Email is
+ * optional; phone is required.
  */
 app.post('/api/reserve', async (req, res, next) => {
   try {
     const eventId = Number(req.body.eventId);
     const dishId = Number(req.body.dishId);
-    const email = normEmail(req.body.email);
+    const email = optionalEmailFrom(req.body);
     const name = String(req.body.name || '').trim();
     const phone = String(req.body.phone || '').trim();
     if (!eventId || !dishId) throw httpError(400, 'Missing event or dish.');
-    if (!isEmail(email)) throw httpError(400, 'A valid email address is required.');
     if (!name) throw httpError(400, 'Your name is required.');
-    if (!phone) throw httpError(400, 'A phone number is required.');
+    if (!isPhone(phone)) throw httpError(400, 'A valid phone number is required.');
 
     const reservation = await db.tx((q) =>
       insertReservation(q, { eventId, dishId, email, phone, name, requireReleased: true })
@@ -214,6 +290,7 @@ app.post('/api/events', async (req, res, next) => {
     const date = String(req.body.date || '').trim();
     const location = String(req.body.location || '').trim();
     const notes = String(req.body.notes || '').trim();
+    const servingsPerPerson = servingsPerPersonFrom(req.body);
 
     let copyFromEventId = req.body.copyFromEventId ? Number(req.body.copyFromEventId) : null;
     let sourceDishes = [];
@@ -229,15 +306,15 @@ app.post('/api/events', async (req, res, next) => {
 
     const created = await db.tx(async (q) => {
       const ins = await q(
-        `INSERT INTO events (name, event_date, location, notes, creator_email, pin_hash, share_token, released)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING *`,
-        [name, date, location, notes, creatorEmail, hashPin(pin), newShareToken(), db.driver === 'postgres' ? false : 0]
+        `INSERT INTO events (name, event_date, location, notes, creator_email, pin_hash, share_token, released, servings_per_person)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING *`,
+        [name, date, location, notes, creatorEmail, hashPin(pin), newShareToken(), db.driver === 'postgres' ? false : 0, servingsPerPerson]
       );
       const event = db.normEvent(ins.rows[0]);
       for (const d of sourceDishes) {
         await q(
-          'INSERT INTO dishes (event_id, name, description, total_servings) VALUES ($1, $2, $3, $4)',
-          [event.id, d.name, d.description, d.total_servings]
+          'INSERT INTO dishes (event_id, name, description, total_servings, float_speed) VALUES ($1, $2, $3, $4, $5)',
+          [event.id, d.name, d.description, d.total_servings, d.float_speed || 'normal']
         );
       }
       return event;
@@ -316,6 +393,7 @@ app.patch('/api/admin/events/:id', async (req, res, next) => {
     if (req.body.date !== undefined) set('event_date', String(req.body.date).trim());
     if (req.body.location !== undefined) set('location', String(req.body.location).trim());
     if (req.body.notes !== undefined) set('notes', String(req.body.notes).trim());
+    if (req.body.servingsPerPerson !== undefined) set('servings_per_person', servingsPerPersonFrom(req.body));
     if (!fields.length) throw httpError(400, 'Nothing to update.');
     params.push(event.id);
     await db.query(`UPDATE events SET ${fields.join(', ')} WHERE id = $${params.length}`, params);
@@ -361,8 +439,8 @@ app.post('/api/admin/events/:id/dishes', async (req, res, next) => {
       throw httpError(400, 'Servings must be a whole number of at least 1.');
     }
     const ins = await db.query(
-      'INSERT INTO dishes (event_id, name, description, total_servings) VALUES ($1, $2, $3, $4) RETURNING *',
-      [event.id, name, String(req.body.description || '').trim(), totalServings]
+      'INSERT INTO dishes (event_id, name, description, total_servings, float_speed) VALUES ($1, $2, $3, $4, $5) RETURNING *',
+      [event.id, name, String(req.body.description || '').trim(), totalServings, floatSpeedFrom(req.body)]
     );
     res.status(201).json({ ok: true, dish: db.normDish(ins.rows[0]) });
   } catch (err) { next(err); }
@@ -386,6 +464,7 @@ app.patch('/api/admin/dishes/:dishId', async (req, res, next) => {
     const set = (col, val) => { params.push(val); fields.push(`${col} = $${params.length}`); };
     if (req.body.name !== undefined) set('name', String(req.body.name).trim());
     if (req.body.description !== undefined) set('description', String(req.body.description).trim());
+    if (req.body.floatSpeed !== undefined) set('float_speed', floatSpeedFrom(req.body));
     if (req.body.totalServings !== undefined) {
       const total = Number(req.body.totalServings);
       if (!Number.isInteger(total) || total < 0) throw httpError(400, 'Servings must be a whole number.');
@@ -432,8 +511,8 @@ app.post('/api/admin/events/:id/copy-menu', async (req, res, next) => {
       for (const d of sourceDishes) {
         if (existingNames.has(d.name.toLowerCase())) continue;
         await q(
-          'INSERT INTO dishes (event_id, name, description, total_servings) VALUES ($1, $2, $3, $4)',
-          [event.id, d.name, d.description, d.total_servings]
+          'INSERT INTO dishes (event_id, name, description, total_servings, float_speed) VALUES ($1, $2, $3, $4, $5)',
+          [event.id, d.name, d.description, d.total_servings, d.float_speed || 'normal']
         );
         copied += 1;
       }
@@ -500,10 +579,11 @@ app.post('/api/admin/reservations/:reservationId/clear', async (req, res, next) 
 
 /**
  * Admin preassign: hold a serving of a dish for a named person. This is
- * a real reservation — it takes a serving and follows the one-dish-per-
- * email rule — and it works before the event is released, so the admin
- * can set aside servings while the menu is still hidden from guests.
- * Phone is optional here (guests signing up themselves must give one).
+ * a real reservation — it takes a serving and follows the event's
+ * servings-per-person limit (by phone number) — and it works before the
+ * event is released, so the admin can set aside servings while the menu
+ * is still hidden from guests. Phone is required here (it is the
+ * person's identity); email is optional.
  */
 app.post('/api/admin/events/:id/preassign', async (req, res, next) => {
   try {
@@ -511,11 +591,11 @@ app.post('/api/admin/events/:id/preassign', async (req, res, next) => {
     requireEventPin(event, req.body.pin);
     const dishId = Number(req.body.dishId);
     const name = String(req.body.name || '').trim();
-    const email = normEmail(req.body.email);
+    const email = optionalEmailFrom(req.body);
     const phone = String(req.body.phone || '').trim();
     if (!dishId) throw httpError(400, 'Choose a dish to preassign.');
     if (!name) throw httpError(400, 'The person’s name is required.');
-    if (!isEmail(email)) throw httpError(400, 'A valid email address is required.');
+    if (!isPhone(phone)) throw httpError(400, 'A valid phone number is required.');
 
     const reservation = await db.tx((q) =>
       insertReservation(q, { eventId: event.id, dishId, email, phone, name, requireReleased: false })

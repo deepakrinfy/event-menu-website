@@ -53,3 +53,26 @@ export function dishColor(dishes, dishId) {
   const idx = dishes.findIndex((d) => d.id === dishId);
   return DISH_COLORS[Math.max(0, idx) % DISH_COLORS.length];
 }
+
+/**
+ * Per-dish float speed. `rise` is the visible rise time in seconds —
+ * how long a balloon takes to float from the bottom of the sky to the
+ * top. Normal is a gentle 13–20s; fast is 7.5–11.5s; very fast
+ * (3.4–5.8s) is much tougher to tap or shoot.
+ */
+export const FLOAT_SPEEDS = [
+  { value: 'normal', label: 'Normal', rise: [13, 20] },
+  { value: 'fast', label: 'Fast', rise: [7.5, 11.5] },
+  { value: 'very_fast', label: 'Very fast', rise: [3.4, 5.8] },
+];
+
+export function floatSpeedLabel(speed) {
+  const s = FLOAT_SPEEDS.find((f) => f.value === speed);
+  return s ? s.label : 'Normal';
+}
+
+/** Visible rise-time range [min, max] seconds for a dish's float speed. */
+export function riseRangeFor(speed) {
+  const s = FLOAT_SPEEDS.find((f) => f.value === speed);
+  return s ? s.rise : [13, 20];
+}

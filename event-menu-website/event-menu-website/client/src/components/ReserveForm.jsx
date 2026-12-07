@@ -4,15 +4,19 @@ import { api, dishColor } from '../api';
 /**
  * Reservation form opened by popping a balloon (tap or cannon).
  * Always shows a banner with the dish's color, name, description and
- * servings left, then name + email + phone and a Confirm button.
+ * servings left, then name + phone (required — it identifies the guest)
+ * + email (optional) and a Confirm button. A guest may sign up for up
+ * to the event's servings-per-person servings across all dishes.
  */
-export default function ReserveForm({ eventId, dish, dishes, onClose, onBooked }) {
+export default function ReserveForm({ eventId, dish, dishes, servingsPerPerson, onClose, onBooked }) {
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [phone, setPhone] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [done, setDone] = useState(false);
+
+  const limit = Math.max(1, Number(servingsPerPerson) || 1);
 
   async function submit(e) {
     e.preventDefault();
@@ -36,7 +40,8 @@ export default function ReserveForm({ eventId, dish, dishes, onClose, onBooked }
       <div className="reserve-form success" role="status" id="reserve-form">
         <h3>You&apos;re booked for {dish.name} — see you there!</h3>
         <p>
-          We saved one serving of {dish.name} for {name} ({email}).
+          We saved one serving of {dish.name} for {name} ({phone}
+          {email ? ` · ${email}` : ''}).
         </p>
         <button type="button" onClick={onClose}>
           Done
@@ -70,10 +75,9 @@ export default function ReserveForm({ eventId, dish, dishes, onClose, onBooked }
         />
       </label>
       <label>
-        Email
+        Email (optional)
         <input
           type="email"
-          required
           value={email}
           onChange={(e) => setEmail(e.target.value)}
           placeholder="you@example.com"
@@ -81,7 +85,7 @@ export default function ReserveForm({ eventId, dish, dishes, onClose, onBooked }
         />
       </label>
       <label>
-        Phone
+        Phone (required — this identifies you for the servings limit)
         <input
           type="tel"
           required
@@ -91,7 +95,11 @@ export default function ReserveForm({ eventId, dish, dishes, onClose, onBooked }
           autoComplete="tel"
         />
       </label>
-      <p className="fine-print">One dish per guest at this event.</p>
+      <p className="fine-print">
+        {limit === 1
+          ? 'One serving per person at this event.'
+          : `Up to ${limit} servings per person at this event (across all dishes).`}
+      </p>
       {error && (
         <p className="error" role="alert">
           {error}

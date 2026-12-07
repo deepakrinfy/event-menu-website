@@ -157,14 +157,22 @@ Your website is live.
 9. Pick an **Admin PIN** for this event. It must be at least 4
    characters long. Write it down somewhere safe — you need it every
    time you manage this event. Do not share it with guests.
-10. Click **Create event**.
-11. The page shows a guest link for your event. This is a random,
+10. Set **Servings per person** — how many servings one guest may sign
+    up for across all the dishes (1 by default). Guests are counted by
+    their phone number, so `+1 (412) 555-0134` and `412-555-0134` count
+    as the same person. You can change this later from "Edit event
+    details".
+11. Click **Create event**.
+12. The page shows a guest link for your event. This is a random,
     unguessable link the app made for you. Do not share it yet.
-12. Add dishes: type a dish name, a short description if you want one,
-    and how many servings of that dish there are.
-13. Click **Add dish**.
-14. Repeat steps 12–13 for each dish.
-15. When the menu is ready, click **Release event (make it public)**.
+13. Add dishes: type a dish name, a short description if you want one,
+    and how many servings of that dish there are. Pick a **Float speed**
+    for the dish too — Normal, Fast, or Very fast. Very fast balloons
+    rise in 3.4–5.8 seconds, so they are much harder to tap or shoot.
+    You can change the speed later from the dropdown next to the dish.
+14. Click **Add dish**.
+15. Repeat steps 13–14 for each dish.
+16. When the menu is ready, click **Release event (make it public)**.
     Until you do this, the link shows nothing to guests.
 
 ---
@@ -185,6 +193,10 @@ Your website is live.
 7. Send each event its own link. Do not mix them up.
 8. Never share the event PIN with guests. The PIN is only for you, the
    admin.
+9. Guests sign up by popping a balloon or firing the cannon — that is
+   the only way to reserve. The "See the menu as a list" view shows the
+   menu (with each dish's float speed and servings left) but has no
+   reserve button.
 
 ---
 
@@ -202,7 +214,7 @@ Your website is live.
   redeploy (Part 5, steps 2–7).
 - **The site opens but says "No events are open right now".**
   That means no event has been released yet. Create an event and click
-  **Release event** (Part 7, step 15).
+  **Release event** (Part 7, step 16).
 - **A guest link says "This event hasn't been released yet."**
   The event is still locked. Open it in the Admin area and click
   **Release event (make it public)**.
@@ -221,9 +233,11 @@ Your website is live.
   In Railway, disconnect and reconnect GitHub (your profile picture →
   Account Settings → GitHub), and make sure Railway is allowed to see
   the repository. Then try deploying again.
-- **"This email already has a reservation" when signing up.**
-  One email can only reserve one dish per event. That is by design —
-  use a different email to reserve a different dish.
+- **"This phone number already has a reservation" when signing up.**
+  One person can only hold up to the event's servings per person
+  (1 by default), counted by phone number across all dishes. That is
+  by design — the admin can clear one of the person's sign-ups, or
+  raise the event's servings per person from "Edit event details".
 
 ---
 
