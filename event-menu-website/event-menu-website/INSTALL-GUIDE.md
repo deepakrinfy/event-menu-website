@@ -1,4 +1,4 @@
-# Install Guide — Kittiyaal-Ooty website
+# Install Guide — Kittiyaal Ooty website
 
 This guide takes you from zero to a live website, one small step at a
 time. You do not need to know how to code. If a word is new, it is
@@ -28,7 +28,7 @@ explained the first time it appears.
 ## Part 1 — What you need before you start
 
 1. Get a computer with internet.
-2. Make sure you have the Kittiyaal-Ooty code on your computer. It is a
+2. Make sure you have the Kittiyaal Ooty code on your computer. It is a
    folder named `event-menu-website`. If you were sent it as a zip file
    (a single file that holds a whole folder squeezed smaller), open the
    zip to unpack the folder.
@@ -120,7 +120,7 @@ database.
 8. Click **Deployments** and then click the newest deployment to see
    its log (a list of messages about what the site is doing).
 9. Look for a line that says
-   `Kittiyaal-Ooty listening on port … (db driver: postgres)`.
+   `Kittiyaal Ooty listening on port … (db driver: postgres)`.
 10. If the line says `db driver: sqlite` instead, the DATABASE_URL did
     not reach the site. Go back to step 2 and check the variable name
     and value, then redeploy.
@@ -136,7 +136,7 @@ database.
 5. Railway gives you a web address, something like
    `https://event-menu-production.up.railway.app`.
 6. Click the address to open your site in the browser.
-7. You should see the words "Kittiyaal-Ooty" and the message "No events
+7. You should see the words "Kittiyaal Ooty" and the message "No events
    are open right now". That is normal — you have not created an event
    yet.
 
@@ -168,7 +168,7 @@ Your website is live.
 13. Add dishes: type a dish name, a short description if you want one,
     and how many servings of that dish there are. Pick a **Float speed**
     for the dish too — Normal, Fast, or Very fast. Very fast balloons
-    rise in 3.4–5.8 seconds, so they are much harder to tap or shoot.
+    rise in 1.7–2.9 seconds, so they are much harder to tap or shoot.
     You can change the speed later from the dropdown next to the dish.
 14. Click **Add dish**.
 15. Repeat steps 13–14 for each dish.

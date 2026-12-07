@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { dishColor, riseRangeFor } from '../api';
+import { dishColor, riseRangeFor, wanderRangeFor } from '../api';
 
 const ROTATE_MS = 15000;
 
@@ -20,8 +20,10 @@ function clamp(v, min, max) {
  * - Balloons float in from the bottom, rise, fly off the top, then loop
  *   back after a dwell. Sets rotate every 15s when more servings exist.
  * - Each balloon rises at its dish's float speed: normal 13–20s, fast
- *   7.5–11.5s, very fast 3.4–5.8s of visible rising (much tougher to
- *   tap/shoot). Hover/touch pauses it so it can be tapped.
+ *   3.75–5.75s, very fast 1.7–2.9s of visible rising (much tougher to
+ *   tap/shoot). The sideways zigzag keeps pace too: normal 2.6–4.6s,
+ *   fast 0.85–1.45s, very fast 0.45–0.85s per half-sway.
+ *   Hover/touch pauses it so it can be tapped.
  * - Balloons never overlap: each visible balloon gets its own lane across
  *   the sky, its sideways drift and wander are capped to the slack inside
  *   that lane (lane width minus balloon width), and float start times are
@@ -89,6 +91,9 @@ export default function BalloonField({ dishes, onPop, pinnedDishId = null }) {
           // Rise time comes from the dish's float speed (see api.js).
           const [riseMin, riseMax] = riseRangeFor(dish.float_speed);
           const rise = riseMin + Math.random() * (riseMax - riseMin); // seconds of visible rising
+          // Sideways-zigzag pace also follows the dish's float speed.
+          const [wanderMin, wanderMax] = wanderRangeFor(dish.float_speed);
+          const sway = wanderMin + Math.random() * (wanderMax - wanderMin); // seconds per half-sway
           entries.push({
             key: `${dish.id}-${i}`,
             dish,
@@ -107,7 +112,7 @@ export default function BalloonField({ dishes, onPop, pinnedDishId = null }) {
             // so starts can't bunch together.
             delayJitter: rand(0, 0.25),
             zig: rand(3, 9),
-            sway: rand(0.9, 2), // full back-and-forth zigzag cycle: 1.8–4s
+            sway, // sideways-zigzag pace; a full back-and-forth cycle is 2x this
             // Slightly smaller balloons on phones, where the sky is narrow.
             size: compact ? Math.round(rand(64, 84)) : Math.round(rand(84, 118)),
           });

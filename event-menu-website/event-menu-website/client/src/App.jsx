@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { api, floatSpeedLabel } from './api';
+import { api } from './api';
 import BalloonField from './components/BalloonField.jsx';
 import ReserveForm from './components/ReserveForm.jsx';
 import AdminPanel from './components/AdminPanel.jsx';
@@ -82,7 +82,7 @@ export default function App() {
     <div className="app">
       <header className="app-header">
         <div>
-          <img src="/logo.png" alt="Kittiyaal-Ooty logo" className="site-logo" />
+          <img src="/logo.png" alt="Kittiyaal Ooty logo — a pencil drawing of three people in the Ooty tea gardens, in a circle above a ribbon reading Kittiyaal Ooty" className="site-logo" />
           <p className="tagline" lang="ml">
             വെയ്ക്കെടാ വെടി
           </p>
@@ -149,9 +149,6 @@ export default function App() {
                     <span className="muted">
                       {' '}
                       · {d.remaining} of {d.total_servings} left
-                    </span>
-                    <span className="speed-tag" title="How fast this dish's balloons float">
-                      Float: {floatSpeedLabel(d.float_speed)}
                     </span>
                   </div>
                 </li>

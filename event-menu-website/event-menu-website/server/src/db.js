@@ -1,5 +1,5 @@
 /**
- * Database layer for Kittiyaal-Ooty.
+ * Database layer for Kittiyaal Ooty.
  *
  * Production / Railway: Postgres, via DATABASE_URL (set automatically when
  * you add the Railway Postgres plugin). Set DB_DRIVER=postgres explicitly

@@ -11,7 +11,10 @@
  *  - invalid speed rejected on create and on update (400)
  *  - pre-migration dishes backfill to normal (legacy SQLite DB, no column)
  *  - guest view (/api/public-event) returns the speed
- *  - balloon timing values: normal 13–20s, fast 7.5–11.5s, very fast 3.4–5.8s
+ *  - balloon timing values: normal 13–20s, fast 3.75–5.75s, very fast
+ *    1.7–2.9s (rise); zigzag pace normal 2.6–4.6s, fast 0.85–1.45s,
+ *    very fast 0.45–0.85s per half-sway — fast and very fast twice as
+ *    fast as before, very fast ~7x normal
  *  - built client bundle contains the new feature
  *  - a reservation still works (one-serving-per-person sanity check)
  *  - database servings-cap trigger: API sold-out on the last serving for
@@ -19,6 +22,10 @@
  *    bypassing all app code is aborted by the trigger itself
  *  - pinned balloon while the sign-up form is open (source + bundle)
  *  - list view is view-only for guests (no reserve option)
+ *  - guest list view hides float speed (name, description, servings
+ *    left only); the admin dish list still has the float-speed control
+ *  - logo ribbon reads "Kittiyaal Ooty" (space, no hyphen); the site
+ *    name is written "Kittiyaal Ooty" in the alt text, page title and docs
  *  - motto "വെയ്ക്കെടാ വെടി" in Malayalam script, bold below the logo
  *  - viewport-responsive balloon counts (3 phones / 4 tablets / 6 desktop)
  *
@@ -28,6 +35,7 @@
 'use strict';
 
 const { spawn } = require('child_process');
+const crypto = require('crypto');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -365,11 +373,30 @@ async function timingAndBundleChecks() {
   const tmp = path.join(os.tmpdir(), `kittiyaal-api-${Date.now()}.mjs`);
   fs.copyFileSync(path.join(ROOT, 'client', 'src', 'api.js'), tmp);
   try {
-    const { riseRangeFor, floatSpeedLabel } = await import(tmp);
-    check('very fast rises in 3.4–5.8s', JSON.stringify(riseRangeFor('very_fast')) === JSON.stringify([3.4, 5.8]), `got ${JSON.stringify(riseRangeFor('very_fast'))}`);
-    check('fast rises in 7.5–11.5s', JSON.stringify(riseRangeFor('fast')) === JSON.stringify([7.5, 11.5]), `got ${JSON.stringify(riseRangeFor('fast'))}`);
+    const { riseRangeFor, wanderRangeFor, floatSpeedLabel } = await import(tmp);
+    const approx = (a, b) => Math.abs(a - b) < 1e-9;
+    check('very fast rises in 1.7–2.9s', JSON.stringify(riseRangeFor('very_fast')) === JSON.stringify([1.7, 2.9]), `got ${JSON.stringify(riseRangeFor('very_fast'))}`);
+    check('fast rises in 3.75–5.75s', JSON.stringify(riseRangeFor('fast')) === JSON.stringify([3.75, 5.75]), `got ${JSON.stringify(riseRangeFor('fast'))}`);
     check('normal rises in 13–20s', JSON.stringify(riseRangeFor('normal')) === JSON.stringify([13, 20]), `got ${JSON.stringify(riseRangeFor('normal'))}`);
     check('unknown speed falls back to normal', JSON.stringify(riseRangeFor('bogus')) === JSON.stringify([13, 20]));
+    // Twice as fast as before: old fast was 7.5–11.5s, old very fast 3.4–5.8s.
+    const vf = riseRangeFor('very_fast');
+    const fa = riseRangeFor('fast');
+    check('very fast rise is 2x its old speed', approx(vf[0] * 2, 3.4) && approx(vf[1] * 2, 5.8), `got ${JSON.stringify(vf)}`);
+    check('fast rise is 2x its old speed', approx(fa[0] * 2, 7.5) && approx(fa[1] * 2, 11.5), `got ${JSON.stringify(fa)}`);
+    // Very fast is ~7x normal by midpoint (normal 16.5s vs very fast 2.3s).
+    const mid = ([a, b]) => (a + b) / 2;
+    const ratio = mid(riseRangeFor('normal')) / mid(riseRangeFor('very_fast'));
+    check('very fast is ~7x normal (midpoint ratio)', ratio > 6 && ratio < 8, `ratio ${ratio.toFixed(2)}`);
+    // Sideways zigzag keeps pace: same halving as the rise.
+    check('very fast zigzags in 0.45–0.85s per half-sway', JSON.stringify(wanderRangeFor('very_fast')) === JSON.stringify([0.45, 0.85]), `got ${JSON.stringify(wanderRangeFor('very_fast'))}`);
+    check('fast zigzags in 0.85–1.45s per half-sway', JSON.stringify(wanderRangeFor('fast')) === JSON.stringify([0.85, 1.45]), `got ${JSON.stringify(wanderRangeFor('fast'))}`);
+    check('normal zigzags in 2.6–4.6s per half-sway', JSON.stringify(wanderRangeFor('normal')) === JSON.stringify([2.6, 4.6]), `got ${JSON.stringify(wanderRangeFor('normal'))}`);
+    check('unknown speed falls back to normal wander', JSON.stringify(wanderRangeFor('bogus')) === JSON.stringify([2.6, 4.6]));
+    const wvf = wanderRangeFor('very_fast');
+    const wfa = wanderRangeFor('fast');
+    check('very fast zigzag is 2x its old pace', approx(wvf[0] * 2, 0.9) && approx(wvf[1] * 2, 1.7), `got ${JSON.stringify(wvf)}`);
+    check('fast zigzag is 2x its old pace', approx(wfa[0] * 2, 1.7) && approx(wfa[1] * 2, 2.9), `got ${JSON.stringify(wfa)}`);
     check('speed labels', floatSpeedLabel('very_fast') === 'Very fast' && floatSpeedLabel('fast') === 'Fast' && floatSpeedLabel('normal') === 'Normal');
   } finally {
     fs.rmSync(tmp, { force: true });
@@ -377,6 +404,7 @@ async function timingAndBundleChecks() {
 
   const fieldSrc = fs.readFileSync(path.join(ROOT, 'client', 'src', 'components', 'BalloonField.jsx'), 'utf8');
   check('BalloonField uses per-dish rise range', fieldSrc.includes('riseRangeFor(dish.float_speed)'));
+  check('BalloonField zigzag pace follows dish speed', fieldSrc.includes('wanderRangeFor(dish.float_speed)'));
   check('BalloonField assigns spread-out lanes', fieldSrc.includes('lane') && fieldSrc.includes('jitterA'));
   check('BalloonField staggers start heights', fieldSrc.includes('startBottom'));
   check('BalloonField staggers start times evenly', fieldSrc.includes('delayJitter') && fieldSrc.includes('(i / visible.length) * riseSeconds'));
@@ -389,18 +417,29 @@ async function timingAndBundleChecks() {
   const appSrc = fs.readFileSync(path.join(ROOT, 'client', 'src', 'App.jsx'), 'utf8');
   check('App passes the open dish to the balloon field', appSrc.includes('pinnedDishId={selectedDish'));
   check('list view has no reserve option', !appSrc.includes('onClick={() => setSelectedDish(d)}'));
-  check('list view still shows float speed + servings left', appSrc.includes('Float: {floatSpeedLabel(d.float_speed)}') && appSrc.includes('of {d.total_servings} left'));
+  check('list view hides float speed but still shows servings left', !appSrc.includes('Float: {floatSpeedLabel(d.float_speed)}') && !appSrc.includes('speed-tag') && appSrc.includes('of {d.total_servings} left'));
+  check('logo alt text uses the space-separated name', appSrc.includes('alt="Kittiyaal Ooty logo') && appSrc.includes('ribbon reading Kittiyaal Ooty'));
+  check('no hyphenated logo name in the app source', !appSrc.includes('Kittiyaal-Ooty'));
+  check('logo asset is the new ribbon version', crypto.createHash('md5').update(fs.readFileSync(path.join(ROOT, 'client', 'public', 'logo.png'))).digest('hex') === '9b29f41c948bacf01ee80330767eb31a');
   check('motto is Malayalam script, bold, below the logo', appSrc.includes('വെയ്ക്കെടാ വെടി') && appSrc.includes('lang="ml"') && appSrc.includes('className="tagline"'));
   check('old motto is gone from the app', !appSrc.includes('Pop a balloon, save your serving'));
 
+  const adminSrc = fs.readFileSync(path.join(ROOT, 'client', 'src', 'components', 'AdminPanel.jsx'), 'utf8');
+  check('admin dish list still has the float-speed control', adminSrc.includes('Float speed') && adminSrc.includes('FLOAT_SPEEDS'));
+
   const indexHtml = fs.readFileSync(path.join(ROOT, 'client', 'index.html'), 'utf8');
   check('page title uses the Malayalam motto', indexHtml.includes('വെയ്ക്കെടാ വെടി'));
+  check('page title uses the space-separated name', indexHtml.includes('<title>Kittiyaal Ooty') && !indexHtml.includes('Kittiyaal-Ooty'));
+
+  const readme = fs.readFileSync(path.join(ROOT, 'README.md'), 'utf8');
+  const guide = fs.readFileSync(path.join(ROOT, 'INSTALL-GUIDE.md'), 'utf8');
+  check('docs use the space-separated name', readme.includes('Kittiyaal Ooty') && guide.includes('Kittiyaal Ooty') && !readme.includes('Kittiyaal-Ooty') && !guide.includes('Kittiyaal-Ooty'));
 
   const distDir = path.join(ROOT, 'client', 'dist', 'assets');
   const jsFiles = fs.existsSync(distDir) ? fs.readdirSync(distDir).filter((f) => f.endsWith('.js')) : [];
   const bundle = jsFiles.map((f) => fs.readFileSync(path.join(distDir, f), 'utf8')).join('\n');
   check('built bundle exists', jsFiles.length > 0, `${jsFiles.length} js file(s)`);
-  check('built bundle contains float speed', bundle.includes('very_fast') && bundle.includes('3.4') && bundle.includes('5.8'), 'very_fast / 3.4 / 5.8 present');
+  check('built bundle contains float speed', bundle.includes('very_fast') && bundle.includes('1.7') && bundle.includes('2.9'), 'very_fast / 1.7 / 2.9 present');
   check('built bundle contains the Malayalam motto', bundle.includes('വെയ്ക്കെടാ വെടി'));
   check('built bundle contains the pinned-balloon logic', bundle.includes('pinnedDishId'));
   check('built bundle has no old motto', !bundle.includes('Pop a balloon, save your serving'));

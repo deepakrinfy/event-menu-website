@@ -1,4 +1,4 @@
-# Kittiyaal-Ooty — website
+# Kittiyaal Ooty — website
 
 A standalone website for creating events with a menu of dishes, where
 guests reserve a serving by popping a floating balloon — or by firing a
@@ -12,7 +12,7 @@ React front-end built to static files) plus a Postgres database. There is
 no Muse account or app install involved for guests — they just open a
 link in any browser.
 
-**Logo:** the site's logo is the circular pencil-drawn Kittiyaal-Ooty
+**Logo:** the site's logo is the circular pencil-drawn Kittiyaal Ooty
 artwork, stored at `client/public/logo.png` (shown in the page header
 and used as the browser-tab icon). To change it, replace that file with
 another PNG of the same name and rebuild.
@@ -40,9 +40,9 @@ in bold directly below the logo in the page header on every view.
 - **Balloon game (guest view)** — one balloon per remaining serving, each
   labelled with its dish name. Balloons float in from the bottom, rise,
   fly off the top, then reappear. Each dish has its own **float speed** —
-  Normal (13–20s to rise), Fast (7.5–11.5s) or Very fast (3.4–5.8s, much
+  Normal (13–20s to rise), Fast (3.75–5.75s) or Very fast (1.7–2.9s, much
   harder to tap or shoot) — set by the admin per dish, and shown to guests
-  in the list view. Balloons spread out in separate lanes across the sky,
+  in the list view. The sideways zigzag keeps pace with the speed too. Balloons spread out in separate lanes across the sky,
   start at staggered heights, and their sideways drift and wander are
   capped to the slack inside each balloon's own lane, so they never
   overlap — even on a phone, where only 3 balloons float at a time (4 on
@@ -189,7 +189,7 @@ is in a GitHub repo.
    yourself.
 6. **Deploy.**
    Railway deploys on push. Watch the deploy logs until you see
-   `Kittiyaal-Ooty listening on port … (db driver: postgres)`. If the log says
+   `Kittiyaal Ooty listening on port … (db driver: postgres)`. If the log says
    `db driver: sqlite`, `DATABASE_URL` is not reaching the service — go
    back to step 4.
 7. **Get the public URL.**

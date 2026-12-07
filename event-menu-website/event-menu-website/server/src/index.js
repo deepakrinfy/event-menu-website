@@ -1,5 +1,5 @@
 /**
- * Kittiyaal-Ooty — standalone website.
+ * Kittiyaal Ooty — standalone website.
  *
  * Express server: JSON API under /api + serves the built React client
  * (client/dist) as static files, single service. Guests open the site,
@@ -622,7 +622,7 @@ app.get('*', (req, res) => {
   res.sendFile(indexHtml, (err) => {
     if (err) {
       res.status(200).send(
-        '<h1>Kittiyaal-Ooty</h1><p>The web client has not been built yet. Run <code>npm run build</code> in the project root, then restart the server.</p>'
+        '<h1>Kittiyaal Ooty</h1><p>The web client has not been built yet. Run <code>npm run build</code> in the project root, then restart the server.</p>'
       );
     }
   });
@@ -639,7 +639,7 @@ app.use((err, req, res, _next) => {
 db.init()
   .then(() => {
     app.listen(PORT, () => {
-      console.log(`[server] Kittiyaal-Ooty listening on port ${PORT} (db driver: ${db.driver})`);
+      console.log(`[server] Kittiyaal Ooty listening on port ${PORT} (db driver: ${db.driver})`);
     });
   })
   .catch((err) => {

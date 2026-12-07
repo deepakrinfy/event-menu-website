@@ -57,13 +57,18 @@ export function dishColor(dishes, dishId) {
 /**
  * Per-dish float speed. `rise` is the visible rise time in seconds —
  * how long a balloon takes to float from the bottom of the sky to the
- * top. Normal is a gentle 13–20s; fast is 7.5–11.5s; very fast
- * (3.4–5.8s) is much tougher to tap or shoot.
+ * top. Normal is a gentle 13–20s; fast is 3.75–5.75s; very fast
+ * (1.7–2.9s) is much tougher to tap or shoot. `wander` is the
+ * sideways-zigzag pace in seconds (one half of a back-and-forth
+ * sway): normal 2.6–4.6s, fast 0.85–1.45s, very fast 0.45–0.85s.
+ * (The app also bobs each balloon up and down at a per-speed pace;
+ * the standalone has no bob animation, so that pace has no
+ * counterpart here.)
  */
 export const FLOAT_SPEEDS = [
-  { value: 'normal', label: 'Normal', rise: [13, 20] },
-  { value: 'fast', label: 'Fast', rise: [7.5, 11.5] },
-  { value: 'very_fast', label: 'Very fast', rise: [3.4, 5.8] },
+  { value: 'normal', label: 'Normal', rise: [13, 20], wander: [2.6, 4.6] },
+  { value: 'fast', label: 'Fast', rise: [3.75, 5.75], wander: [0.85, 1.45] },
+  { value: 'very_fast', label: 'Very fast', rise: [1.7, 2.9], wander: [0.45, 0.85] },
 ];
 
 export function floatSpeedLabel(speed) {
@@ -75,4 +80,10 @@ export function floatSpeedLabel(speed) {
 export function riseRangeFor(speed) {
   const s = FLOAT_SPEEDS.find((f) => f.value === speed);
   return s ? s.rise : [13, 20];
+}
+
+/** Sideways-zigzag pace [min, max] seconds for a dish's float speed. */
+export function wanderRangeFor(speed) {
+  const s = FLOAT_SPEEDS.find((f) => f.value === speed);
+  return s ? s.wander : [2.6, 4.6];
 }
