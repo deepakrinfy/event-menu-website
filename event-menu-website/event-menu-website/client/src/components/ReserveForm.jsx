@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { api, dishColor } from '../api';
 
 /**
- * Reservation form opened by popping a balloon (tap or cannon).
+ * Reservation form opened when the cannon pops a balloon.
  * Always shows a banner with the dish's color, name, description and
  * servings left, then name + phone (required — it identifies the guest)
  * + email (optional) and a Confirm button. A guest may sign up for up

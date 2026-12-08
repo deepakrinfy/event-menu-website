@@ -136,9 +136,9 @@ database.
 5. Railway gives you a web address, something like
    `https://event-menu-production.up.railway.app`.
 6. Click the address to open your site in the browser.
-7. You should see the words "Kittiyaal Ooty" and the message "No events
-   are open right now". That is normal — you have not created an event
-   yet.
+7. You should see the words "Kittiyaal Ooty" and the message "Open your event
+   link". The home page lists no events — each event is reached only
+   through its own guest link. That is normal.
 
 Your website is live.
 
@@ -147,7 +147,7 @@ Your website is live.
 ## Part 7 — Create your first event
 
 1. Open your live site.
-2. Click **Admin** at the top right.
+2. Click **Manage events** below the logo.
 3. Type the email address you want to use for your events.
 4. Click **Show my events**.
 5. Click **Create a new event**.
@@ -168,7 +168,7 @@ Your website is live.
 13. Add dishes: type a dish name, a short description if you want one,
     and how many servings of that dish there are. Pick a **Float speed**
     for the dish too — Normal, Fast, or Very fast. Very fast balloons
-    rise in 1.7–2.9 seconds, so they are much harder to tap or shoot.
+    rise in 1.7–2.9 seconds, so they are much harder to shoot.
     You can change the speed later from the dropdown next to the dish.
 14. Click **Add dish**.
 15. Repeat steps 13–14 for each dish.
@@ -193,9 +193,9 @@ Your website is live.
 7. Send each event its own link. Do not mix them up.
 8. Never share the event PIN with guests. The PIN is only for you, the
    admin.
-9. Guests sign up by popping a balloon or firing the cannon — that is
+9. Guests sign up by firing the cannon at a balloon — that is
    the only way to reserve. The "See the menu as a list" view shows the
-   menu (with each dish's float speed and servings left) but has no
+   menu (with each dish's servings left) but has no
    reserve button.
 
 ---
@@ -212,9 +212,10 @@ Your website is live.
   **Variables** tab and check that a variable named exactly
   `DATABASE_URL` exists and holds your Neon connection string, then
   redeploy (Part 5, steps 2–7).
-- **The site opens but says "No events are open right now".**
-  That means no event has been released yet. Create an event and click
-  **Release event** (Part 7, step 16).
+- **The site opens but shows "Open your event link".**
+  That is by design: the home page lists no events. Each event is
+  reached only through its own guest link. Create an event and share
+  its link (Part 7, step 16; Part 8).
 - **A guest link says "This event hasn't been released yet."**
   The event is still locked. Open it in the Admin area and click
   **Release event (make it public)**.

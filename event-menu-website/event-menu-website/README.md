@@ -41,8 +41,7 @@ in bold directly below the logo in the page header on every view.
   labelled with its dish name. Balloons float in from the bottom, rise,
   fly off the top, then reappear. Each dish has its own **float speed** —
   Normal (13–20s to rise), Fast (3.75–5.75s) or Very fast (1.7–2.9s, much
-  harder to tap or shoot) — set by the admin per dish, and shown to guests
-  in the list view. The sideways zigzag keeps pace with the speed too. Balloons spread out in separate lanes across the sky,
+  harder to shoot) — set by the admin per dish. The sideways zigzag keeps pace with the speed too. Balloons spread out in separate lanes across the sky,
   start at staggered heights, and their sideways drift and wander are
   capped to the slack inside each balloon's own lane, so they never
   overlap — even on a phone, where only 3 balloons float at a time (4 on
@@ -50,15 +49,15 @@ in bold directly below the logo in the page header on every view.
   Float start times are staggered evenly so they can't bunch together.
   When more servings exist, sets rotate about every 15 seconds, and a
   note under the sky says how many balloons are floating on the current
-  screen size. Hovering or touching a balloon pauses it so it can be
-  tapped. While a dish's sign-up form is open, one of that dish's
+  screen size. Hovering or touching a balloon pauses it so the cannon
+  can be lined up under it. While a dish's sign-up form is open, one of that dish's
   balloons stays pinned in the sky, so the dish never disappears from
   view mid-sign-up.
 - **Cannon game** — a cannon sits at the bottom of the balloon panel. Drag
   it across the screen (or use the slider, arrow buttons, or arrow keys),
   aim with the dashed line, and hit **Fire**. The bullet pops the first
-  balloon it touches. A miss tells you to re-aim. Tapping balloons
-  directly still works.
+  balloon it touches. A miss tells you to re-aim. Tapping a balloon
+  doesn't pop it — only a cannon hit does.
 - **Reservations** — popping a balloon opens a form that shows the dish
   (color, name, description, servings left) plus name, phone, and an
   optional email. **Phone is required and is what identifies a guest**:
@@ -86,8 +85,8 @@ in bold directly below the logo in the page header on every view.
   an existing one. Copying across different emails is blocked server-side.
 - **List view** — a collapsed "See the menu as a list" alternative to the
   balloons, for guests who prefer it. It is view-only: it shows each dish
-  with its description, float speed, and servings left, but has no reserve
-  option — guests sign up only by popping a balloon or firing the cannon.
+  with its description and servings left, but has no reserve option — guests
+  sign up only by popping a balloon or firing the cannon.
 
 ## Technology stack
 
@@ -195,8 +194,9 @@ is in a GitHub repo.
 7. **Get the public URL.**
    In the app service → **Settings → Networking → Generate Domain**.
    You get something like `https://event-menu-production.up.railway.app`.
-   Open it — you should see the guest view ("No events are open right
-   now" until you create and release one).
+   Open it — you should see the guest view ("Open your event link" — the
+   home page lists no events; each event is reached only through its own
+   guest link).
 8. **(Optional) Custom domain.**
    In the same Networking section, **Custom Domain** → enter your domain
    (e.g. `menu.yourdomain.com`) → add the CNAME record Railway shows you
@@ -239,14 +239,15 @@ to your database.
   text message, WhatsApp, email, or a group chat. Anyone with the link can
   open it in a browser — no account, no app install.
 - One link per event: send each event's own link to that event's guests.
-  Guests only ever see the event in their link (and the list of released
-  events on the home page).
-- Admins manage events at the same site: click **Admin**, enter the email
-  used to create the event, then unlock it with its PIN.
+  Guests only ever see the event in their link — there is no public
+  listing of events on the home page.
+- Admins manage events at the same site: click **Manage events** (the
+  centered button below the logo), enter the email used to create the
+  event, then unlock it with its PIN.
 
 ## Admin cheat sheet
 
-- Create an event: **Admin → enter your email → Show my events →
+- Create an event: **Manage events → enter your email → Show my events →
   Create a new event**. Set the event's own PIN at creation (min 4 chars).
   Set **Servings per person** if guests may take more than one serving
   (default 1); change it later from "Edit event details".
@@ -275,8 +276,8 @@ All under `/api` on the same origin. Admin routes need the event's PIN
 
 | Method & path | What it does |
 |---|---|
-| `GET /api/state` | Released events with dishes + servings left |
-| `GET /api/public-event?token=` | One event by its share token, only if released — otherwise `not_released` |
+| `GET /api/state?creatorEmail=` | Released events for that one creator email only — without a creator email, no events |
+| `GET /api/public-event?token=` | One event by its share token, only if released — otherwise `not_released` (unknown token: `not_found`) |
 | `POST /api/reserve` | Reserve a serving (`eventId, dishId, name, phone`, optional `email`) |
 | `POST /api/events` | Create event (`name, creatorEmail, pin`, optional `copyFromEventId`, `servingsPerPerson` — default `1`) |
 | `GET /api/admin/events?creatorEmail=` | Only that email's events |

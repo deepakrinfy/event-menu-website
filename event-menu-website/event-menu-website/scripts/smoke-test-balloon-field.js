@@ -18,6 +18,10 @@
  *  - small tablet (600px): 4 balloons at a time
  *  - the pinned balloon replaces (not adds to) the visible set, so the
  *    count stays at the per-screen cap
+ *  - cannon-only popping: balloons render as plain <div role="img">
+ *    targets (never <button>), with no tap/click-to-pop handler — the
+ *    only popBalloon call site is the cannon's hit test in fire() — and
+ *    the hint says tapping a balloon doesn't pop it
  *
  * Uses the local esbuild binary only (no browser, no server).
  * Exits non-zero if any check fails.
@@ -130,6 +134,31 @@ export function renderField(dishes, pinnedDishId) {
     const tabletHtml = renderField(dishes, null);
     check('small tablet shows 4 balloons at a time', countBalloons(tabletHtml) === 4, `got ${countBalloons(tabletHtml)}`);
     check('tablet note states 4 per screen', tabletHtml.includes('4 balloons float at a time on this screen'));
+
+    // Cannon-only popping: balloons are plain non-interactive targets.
+    check('balloons render as div role="img"', desktopHtml.includes('role="img"'));
+    check('no balloon renders as a button', !/<button[^>]*data-balloon/.test(desktopHtml));
+    check(
+      'balloon label says fire the cannon at it',
+      desktopHtml.includes('fire the cannon at it to reserve a serving')
+    );
+    check(
+      'hint says tapping a balloon doesn\'t pop it',
+      desktopHtml.includes('only a cannon hit does')
+    );
+    const fieldSrc = fs.readFileSync(
+      path.join(ROOT, 'client', 'src', 'components', 'BalloonField.jsx'),
+      'utf8'
+    );
+    check('no tap/click-to-pop handler in source', !fieldSrc.includes('onClick={() => popBalloon'));
+    const popCalls = (fieldSrc.match(/popBalloon\(/g) || []).length;
+    check(
+      'only one popBalloon call site (cannon hit test)',
+      popCalls === 2,
+      `popBalloon( appears ${popCalls}x (definition + 1 call)`
+    );
+    check('no "Tapping a balloon also pops it" in source', !fieldSrc.includes('Tapping a balloon also pops it'));
+    check('no "tap or shoot" / "tap/shoot" copy in source', !/tap or shoot|tap\/shoot/.test(fieldSrc));
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
     fs.rmSync(entry, { force: true });

@@ -62,7 +62,7 @@ export default function AdminPanel({ onBack }) {
       <button type="button" className="link-btn" onClick={onBack}>
         ← Back to guest view
       </button>
-      <h2>Admin — my events</h2>
+      <h2>Manage events</h2>
       <p className="muted">
         Enter the email you used when creating events. You&apos;ll only see events created with
         that email.

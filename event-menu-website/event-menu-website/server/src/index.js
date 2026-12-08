@@ -2,9 +2,12 @@
  * Kittiyaal Ooty — standalone website.
  *
  * Express server: JSON API under /api + serves the built React client
- * (client/dist) as static files, single service. Guests open the site,
- * see released events, pop balloons (or fire the cannon) and reserve a
- * serving. Admins manage events with a per-event PIN.
+ * (client/dist) as static files, single service. There is NO public
+ * listing of events: a guest reaches an event only through that
+ * event's own private guest link (its random share code), and sees
+ * only that one event, only once it is released. Admins see only the
+ * events they created with their own email, and manage them with a
+ * per-event PIN.
  *
  * Env vars (see .env.example):
  *   PORT          port to listen on (Railway sets this automatically)
@@ -207,12 +210,22 @@ app.get('/api/health', (req, res) => {
   res.json({ ok: true, driver: db.driver });
 });
 
-/** Released events with their dishes and live servings-remaining counts. */
+/**
+ * Released events with their dishes and live servings-remaining counts,
+ * ONLY for the given creator email. Without a creator email it returns
+ * no events at all, so there is no public listing of live events:
+ * guests reach an event only through that event's own share-token
+ * guest link (/api/public-event). The filter is a strict equality on
+ * the normalized creator email, so legacy events with a blank creator
+ * email are never returned for any email.
+ */
 app.get('/api/state', async (req, res, next) => {
   try {
+    const creatorEmail = normEmail(req.query.creatorEmail);
+    if (!isEmail(creatorEmail)) return res.json({ events: [] });
     const { rows } = await db.query(
-      'SELECT * FROM events WHERE released = $1 ORDER BY id',
-      [db.driver === 'postgres' ? true : 1]
+      'SELECT * FROM events WHERE released = $1 AND creator_email = $2 ORDER BY id',
+      [db.driver === 'postgres' ? true : 1, creatorEmail]
     );
     const events = [];
     for (const row of rows) {
@@ -226,9 +239,10 @@ app.get('/api/state', async (req, res, next) => {
 
 /**
  * Guest link for one event, resolved by its unguessable share token ONLY.
- * Returns the event + menu ONLY if released. Before release, for an
- * unknown/wrong token, or for a numeric id, it returns no name, no menu,
- * no details — the link cannot be guessed or enumerated.
+ * Returns the event + menu ONLY if released. Before release it returns
+ * no name, no menu, no details (status 'not_released'); for an
+ * unknown/wrong token, or a numeric id, it returns status 'not_found' —
+ * the link cannot be guessed or enumerated.
  */
 app.get('/api/public-event', async (req, res, next) => {
   try {
@@ -238,7 +252,10 @@ app.get('/api/public-event', async (req, res, next) => {
       const row = await db.queryOne('SELECT * FROM events WHERE share_token = $1', [token]);
       event = db.normEvent(row);
     }
-    if (!event || !event.released) {
+    if (!event) {
+      return res.json({ status: 'not_found', event: null });
+    }
+    if (!event.released) {
       return res.json({ status: 'not_released', event: null });
     }
     const dishes = await dishesWithCounts(event.id);

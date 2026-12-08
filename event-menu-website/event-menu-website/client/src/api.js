@@ -12,7 +12,9 @@ async function req(path, opts = {}) {
 }
 
 export const api = {
-  getState: () => req('/api/state'),
+  // No getState: there is no public listing of events. Guests reach an
+  // event only through its own share-token link (getPublicEvent), and
+  // admins list only their own events (listAdminEvents, by email).
   getPublicEvent: (token) => req(`/api/public-event?token=${encodeURIComponent(token)}`),
   reserve: (body) => req('/api/reserve', { method: 'POST', body: JSON.stringify(body) }),
 
@@ -58,7 +60,7 @@ export function dishColor(dishes, dishId) {
  * Per-dish float speed. `rise` is the visible rise time in seconds —
  * how long a balloon takes to float from the bottom of the sky to the
  * top. Normal is a gentle 13–20s; fast is 3.75–5.75s; very fast
- * (1.7–2.9s) is much tougher to tap or shoot. `wander` is the
+ * (1.7–2.9s) is much tougher to shoot. `wander` is the
  * sideways-zigzag pace in seconds (one half of a back-and-forth
  * sway): normal 2.6–4.6s, fast 0.85–1.45s, very fast 0.45–0.85s.
  * (The app also bobs each balloon up and down at a per-speed pace;

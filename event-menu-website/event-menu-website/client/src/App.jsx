@@ -10,7 +10,6 @@ export default function App() {
     () => new URLSearchParams(window.location.search).get('event')
   );
   const [publicEvent, setPublicEvent] = useState(null);
-  const [releasedEvents, setReleasedEvents] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [selectedDish, setSelectedDish] = useState(null);
@@ -29,38 +28,14 @@ export default function App() {
     }
   }, []);
 
-  const loadState = useCallback(async () => {
-    setLoading(true);
-    setError('');
-    try {
-      const data = await api.getState();
-      setReleasedEvents(data.events);
-    } catch (err) {
-      setError(err.message);
-    } finally {
-      setLoading(false);
-    }
-  }, []);
-
+  // There is NO public listing of events on the main page: without a
+  // guest link there is nothing to load. A guest reaches an event only
+  // through that event's own private guest link (?event=<share token>),
+  // which shows only that one event, only once it is released.
   useEffect(() => {
     if (currentEventToken) loadPublic(currentEventToken);
-    else loadState();
-  }, [currentEventToken, loadPublic, loadState]);
-
-  function openEvent(ev) {
-    window.history.pushState({}, '', `/?event=${ev.share_token}`);
-    setSelectedDish(null);
-    setNotice('');
-    setCurrentEventToken(ev.share_token);
-  }
-
-  function goHome() {
-    window.history.pushState({}, '', '/');
-    setSelectedDish(null);
-    setNotice('');
-    setPublicEvent(null);
-    setCurrentEventToken(null);
-  }
+    else setLoading(false);
+  }, [currentEventToken, loadPublic]);
 
   useEffect(() => {
     if (selectedDish) {
@@ -87,10 +62,18 @@ export default function App() {
             വെയ്ക്കെടാ വെടി
           </p>
         </div>
-        <button type="button" className="admin-btn" onClick={() => setMode('admin')}>
-          Admin
-        </button>
       </header>
+
+      {/* main-area entry for hosts: Manage events (the admin area) */}
+      <div className="manage-events-row">
+        <button
+          type="button"
+          className="primary manage-events-btn"
+          onClick={() => setMode('admin')}
+        >
+          Manage events
+        </button>
+      </div>
 
       {loading && <p className="muted">Loading…</p>}
       {error && (
@@ -104,28 +87,37 @@ export default function App() {
         </p>
       )}
 
+      {!loading && !error && currentEventToken && publicEvent?.status === 'not_found' && (
+        <div className="card">
+          <h2>Event not found.</h2>
+          <p>
+            This guest link doesn&apos;t match any event. Check the link and try opening it
+            again — each event can only be reached through its own link.
+          </p>
+        </div>
+      )}
+
       {!loading && !error && currentEventToken && publicEvent?.status === 'not_released' && (
         <div className="card">
           <h2>This event hasn&apos;t been released yet.</h2>
           <p>
-            The admin hasn&apos;t shared this event&apos;s menu yet. Check back once they release it —
-            this link will start working then.
+            The host hasn&apos;t released this event yet, so its name and menu aren&apos;t
+            public. This link will start working — showing the event and its balloons —
+            as soon as the host releases it. Nothing about the event is shown before then.
           </p>
-          <button type="button" className="secondary" onClick={goHome}>
-            See all released events
-          </button>
         </div>
       )}
 
       {!loading && !error && event && (
         <section>
-          <button type="button" className="link-btn" onClick={goHome}>
-            ← All events
-          </button>
           <h2>{event.name}</h2>
           {event.event_date && <p className="muted">{event.event_date}</p>}
           {event.location && <p className="muted">{event.location}</p>}
           {event.notes && <p>{event.notes}</p>}
+          <p className="muted">
+            You&apos;re viewing this event from its guest link — it&apos;s the only event this
+            link opens.
+          </p>
           <p className="muted">
             {event.servings_per_person > 1
               ? `Each person can sign up for up to ${event.servings_per_person} servings at this event (across all dishes).`
@@ -173,30 +165,14 @@ export default function App() {
       )}
 
       {!loading && !error && !currentEventToken && (
-        <section>
-          <h2>Released events</h2>
-          {releasedEvents.length === 0 ? (
-            <p className="muted">
-              No events are open right now. If an admin sent you a link, it will work once they
-              release the event.
-            </p>
-          ) : (
-            <ul className="event-cards">
-              {releasedEvents.map((ev) => (
-                <li key={ev.id}>
-                  <button type="button" className="event-card" onClick={() => openEvent(ev)}>
-                    <strong>{ev.name}</strong>
-                    {ev.event_date && <span>{ev.event_date}</span>}
-                    {ev.location && <span>{ev.location}</span>}
-                    <span className="muted">
-                      {ev.dishes.length} dish{ev.dishes.length === 1 ? '' : 'es'} ·{' '}
-                      {ev.dishes.reduce((n, d) => n + d.remaining, 0)} servings left
-                    </span>
-                  </button>
-                </li>
-              ))}
-            </ul>
-          )}
+        <section className="card">
+          <h2>Open your event link</h2>
+          <p>
+            Events aren&apos;t listed here — each event can only be reached through its own
+            private guest link. If your host sent you a link, open that link to see the event
+            and its menu. If you&apos;re the host, tap Manage events above and enter your email
+            to see the events you created.
+          </p>
         </section>
       )}
     </div>

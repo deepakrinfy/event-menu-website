@@ -21,9 +21,10 @@ function clamp(v, min, max) {
  *   back after a dwell. Sets rotate every 15s when more servings exist.
  * - Each balloon rises at its dish's float speed: normal 13–20s, fast
  *   3.75–5.75s, very fast 1.7–2.9s of visible rising (much tougher to
- *   tap/shoot). The sideways zigzag keeps pace too: normal 2.6–4.6s,
+ *   shoot). The sideways zigzag keeps pace too: normal 2.6–4.6s,
  *   fast 0.85–1.45s, very fast 0.45–0.85s per half-sway.
- *   Hover/touch pauses it so it can be tapped.
+ *   Hovering a balloon pauses its rise and sway, so the cannon can be
+ *   lined up under it.
  * - Balloons never overlap: each visible balloon gets its own lane across
  *   the sky, its sideways drift and wander are capped to the slack inside
  *   that lane (lane width minus balloon width), and float start times are
@@ -35,7 +36,8 @@ function clamp(v, min, max) {
  *   pinned to the sky: the popped balloon comes back after its burst and
  *   keeps floating until the guest submits or cancels.
  * - A movable cannon at the bottom fires a bullet straight up; the first
- *   balloon the bullet touches pops. Tapping a balloon also pops it.
+ *   balloon the bullet touches pops. Firing the cannon is the ONLY way
+ *   to pop a balloon — tapping a balloon does nothing.
  */
 export default function BalloonField({ dishes, onPop, pinnedDishId = null }) {
   const panelRef = useRef(null);
@@ -285,8 +287,9 @@ export default function BalloonField({ dishes, onPop, pinnedDishId = null }) {
   return (
     <div className="game">
       <p className="game-hint">
-        Pop a balloon to reserve one serving — every balloon is one serving. One dish per guest,
-        so pick your favorite! Or aim the cannon and fire.
+        Drag the cannon (or use the slider) to line it up under a balloon, then tap Fire — the
+        bullet pops the first balloon it hits and opens its sign-up form. Tapping a balloon
+        doesn&rsquo;t pop it; only a cannon hit does.
       </p>
 
       <div className="sky" ref={panelRef}>
@@ -308,10 +311,14 @@ export default function BalloonField({ dishes, onPop, pinnedDishId = null }) {
           const riseSeconds = b.duration * 0.7;
           const delay = (i / visible.length) * riseSeconds + b.delayJitter;
           const maxDriftPx = (maxDriftPct / 100) * skyWidth;
+          // Not a button and not clickable: tapping or clicking a
+          // balloon does nothing. Only a cannon hit pops it (the
+          // cannon's hit test reads this element's position via its
+          // data-balloon attribute) and opens the sign-up form.
           return (
-            <button
+            <div
               key={b.key}
-              type="button"
+              role="img"
               className="balloon"
               data-balloon={b.key}
               data-dish-id={b.dish.id}
@@ -327,13 +334,12 @@ export default function BalloonField({ dishes, onPop, pinnedDishId = null }) {
                 height: Math.round(b.size * 1.18),
                 background: dishColor(dishes, b.dish.id),
               }}
-              onClick={() => popBalloon(b)}
-              aria-label={`Pop a balloon to reserve one serving of ${b.dish.name}`}
+              aria-label={`${b.dish.name} balloon — fire the cannon at it to reserve a serving`}
             >
               <span className="balloon-sway">
                 <span className="balloon-label">{b.dish.name}</span>
               </span>
-            </button>
+            </div>
           );
         })}
 
