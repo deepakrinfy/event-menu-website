@@ -65,6 +65,24 @@ export default function App() {
     return () => window.clearInterval(timer);
   }, [mode, currentEventToken, refreshPublic]);
 
+  // Preview guest link (mirror of the app): from the admin panel, open
+  // this event exactly as a guest sees it. The panel closes, the page
+  // takes the event's own share token, and the guest view loads it
+  // fresh from the database — balloons, cannon, view-only list — never
+  // from the admin's copy of the event. The admin's event state lives
+  // inside the admin panel and unmounts with it, so nothing stale can
+  // leak into the guest view; the guest view reads only the live
+  // public-event snapshot (re-read every 4 seconds while open).
+  const handlePreview = useCallback((token) => {
+    setCurrentEventToken(token);
+    setMode('guest');
+    try {
+      window.history.replaceState(null, '', `${window.location.pathname}?event=${token}`);
+    } catch {}
+    // Immediate fresh read (the 4-second poll would catch up anyway).
+    refreshPublic(token);
+  }, [refreshPublic]);
+
   useEffect(() => {
     if (selectedDish) {
       document.getElementById('reserve-form')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -74,7 +92,7 @@ export default function App() {
   if (mode === 'admin') {
     return (
       <div className="app">
-        <AdminPanel onBack={() => setMode('guest')} />
+        <AdminPanel onBack={() => setMode('guest')} onPreview={handlePreview} />
       </div>
     );
   }

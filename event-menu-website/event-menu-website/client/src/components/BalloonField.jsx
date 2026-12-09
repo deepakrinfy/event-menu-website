@@ -183,15 +183,24 @@ export default function BalloonField({ dishes, onPop, pinnedDishId = null }) {
       let si = 0;
       while (mi < main.length || si < sparse.length) {
         for (let k = 0; k < per && mi < main.length; k++) {
-          out.push(main[mi++]);
+          const item = main[mi++];
+          if (item) out.push(item);
         }
         if (mi >= main.length) {
           // Main entries dealt out — the rest of the queue is the
           // sparse tier at full density.
-          while (si < sparse.length) out.push(sparse[si++]);
+          while (si < sparse.length) {
+            const item = sparse[si++];
+            if (item) out.push(item);
+          }
           break;
         }
-        out.push(sparse[si++]);
+        // The sparse tier can run out first (fewer fast servings than
+        // the deal needs): never push past its end, or an undefined
+        // entry lands in the queue and the whole guest view crashes to
+        // a blank page when the queue is read.
+        const item = sparse[si++];
+        if (item) out.push(item);
       }
       return out;
     };

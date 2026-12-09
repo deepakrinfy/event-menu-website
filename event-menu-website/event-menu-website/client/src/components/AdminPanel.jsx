@@ -32,7 +32,7 @@ function CopyButton({ text }) {
  * Admin area. Everything is scoped by creator email: enter your email to
  * see only the events you created. Each event unlocks with its own PIN.
  */
-export default function AdminPanel({ onBack }) {
+export default function AdminPanel({ onBack, onPreview }) {
   const [email, setEmail] = useState('');
   const [events, setEvents] = useState([]);
   const [loaded, setLoaded] = useState(false);
@@ -122,6 +122,7 @@ export default function AdminPanel({ onBack }) {
                 onClose={() => setOpenId(null)}
                 onChanged={() => loadMyEvents(email)}
                 onMsg={setMsg}
+                onPreview={onPreview}
               />
             ) : (
               <form
@@ -293,7 +294,7 @@ function CreateEventForm({ creatorEmail, onCreated }) {
 
 /* ------------------------------------------------------------------ */
 
-function ManageEvent({ eventId, pin, onClose, onChanged, onMsg }) {
+function ManageEvent({ eventId, pin, onClose, onChanged, onMsg, onPreview }) {
   const [event, setEvent] = useState(null);
   const [error, setError] = useState('');
   const [sheet, setSheet] = useState(null);
@@ -424,6 +425,9 @@ function ManageEvent({ eventId, pin, onClose, onChanged, onMsg }) {
           }}
         >
           {event.released ? 'Lock event (hide it)' : 'Release event (make it public)'}
+        </button>
+        <button type="button" onClick={() => onPreview(event.share_token)}>
+          Preview guest link
         </button>
         <button
           type="button"

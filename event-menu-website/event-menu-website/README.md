@@ -58,7 +58,10 @@ in bold directly below the logo in the page header on every view.
   While any normal-speed dish still has servings, fast dishes come up
   only about one slot in three and very-fast dishes only about one slot
   in nine — on a phone, one very-fast balloon per three screens. A speed
-  tier rotates at full frequency only once it is the only one left. While a dish's sign-up form is
+  tier rotates at full frequency only once it is the only one left. The
+  rotation never deals an empty slot: a faster tier running out of
+  servings first can't put a blank entry in the queue (which used to
+  crash the whole guest view to a blank page). While a dish's sign-up form is
   open, one of that dish's balloons stays pinned in the sky, so the dish
   never disappears from view mid-sign-up. The guest view re-reads the
   menu from the database every 4 seconds, so when another guest takes a
@@ -103,7 +106,11 @@ in bold directly below the logo in the page header on every view.
   limit, and works even before the event is released. While an event is
   open, the dish list and the open sign-up sheet re-read from the
   database every 4 seconds, so new sign-ups and sold-out dishes show up
-  on their own without a reload.
+  on their own without a reload. From an open event you can also
+  **Preview guest link** — it closes the admin panel and opens the event
+  exactly as a guest sees it (balloons, cannon, view-only list), loaded
+  fresh from the database through the event's own share token, never
+  from the admin's copy of the event.
   You can also **copy a menu**
   from one of your own previous events, when creating a new event or into
   an existing one. Copying across different emails is blocked server-side.

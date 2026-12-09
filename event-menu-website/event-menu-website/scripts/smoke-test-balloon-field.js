@@ -323,6 +323,103 @@ export function renderField(dishes, pinnedDishId) {
       countBalloons(fastOnlyHtml) === 7,
       `got ${countBalloons(fastOnlyHtml)}`
     );
+
+    // Regression (Dec 8, blank guest page on the deployed site): a
+    // sparse tier that runs out first must not deal undefined entries
+    // into the queue. With 10 normal servings and only 2 fast ones,
+    // the fast tier is exhausted after 2 deals while 6 normal entries
+    // remain — the old unguarded merge pushed sparse[2] (undefined)
+    // into the queue and the whole guest view crashed to a blank page
+    // when the queue was read. The render must not throw, and every
+    // serving must survive the merge.
+    const sparseRunsOut = [
+      ...makeDishes(5, 'normal', 2, 1),
+      ...makeDishes(2, 'fast', 1, 6),
+    ];
+    let sparseHtml = null;
+    let sparseThrew = null;
+    try {
+      sparseHtml = renderField(sparseRunsOut, null);
+    } catch (e) {
+      sparseThrew = e;
+    }
+    check(
+      'fast tier running out first does not crash the field',
+      sparseThrew === null && sparseHtml !== null,
+      sparseThrew ? String(sparseThrew.message || sparseThrew) : ''
+    );
+    if (sparseHtml) {
+      check(
+        'all 12 servings survive the merge (no holes)',
+        sparseHtml.includes('12 servings up for grabs'),
+        'wave note present: ' + sparseHtml.includes('12 servings up for grabs')
+      );
+    }
+
+    // Same for the 8:1 very-fast merge: 18 normal entries and a
+    // single very-fast serving — the very-fast tier is exhausted after
+    // the first deal while 10 main entries remain.
+    const veryFastRunsOut = [
+      ...makeDishes(9, 'normal', 2, 1),
+      ...makeDishes(1, 'very_fast', 1, 10),
+    ];
+    let vfHtml = null;
+    let vfThrew = null;
+    try {
+      vfHtml = renderField(veryFastRunsOut, null);
+    } catch (e) {
+      vfThrew = e;
+    }
+    check(
+      'very-fast tier running out first does not crash the field',
+      vfThrew === null && vfHtml !== null,
+      vfThrew ? String(vfThrew.message || vfThrew) : ''
+    );
+    if (vfHtml) {
+      check(
+        'all 19 servings survive the very-fast merge (no holes)',
+        vfHtml.includes('19 servings up for grabs'),
+        'wave note present: ' + vfHtml.includes('19 servings up for grabs')
+      );
+    }
+
+    // The guard itself, in source: every merge push checks the entry
+    // before dealing it into the queue.
+    check(
+      'mergeSparing guards the sparse push',
+      /const item = sparse\[si\+\+\];\s*if \(item\) out\.push\(item\);/.test(fieldSrc)
+    );
+
+    // Preview guest link (mirror of the app): the admin panel offers a
+    // Preview guest link that closes the panel and loads the event
+    // through its own share token, so the preview renders from the
+    // live guest snapshot — never from the admin's copy.
+    const appSrc = fs.readFileSync(path.join(ROOT, 'client', 'src', 'App.jsx'), 'utf8');
+    const panelSrc = fs.readFileSync(
+      path.join(ROOT, 'client', 'src', 'components', 'AdminPanel.jsx'),
+      'utf8'
+    );
+    check('guest view has a preview entry point (onPreview)', appSrc.includes('onPreview'));
+    check(
+      'preview loads the event by its share token and leaves admin mode',
+      appSrc.includes('setCurrentEventToken(token)') && appSrc.includes("setMode('guest')")
+    );
+    check(
+      'preview updates the URL to the guest link',
+      appSrc.includes('window.history.replaceState') && appSrc.includes('?event=${token}')
+    );
+    check(
+      'admin panel threads onPreview into the event manager',
+      panelSrc.includes('onPreview') && panelSrc.includes('Preview guest link')
+    );
+    check(
+      'preview button opens the live guest snapshot for that event',
+      panelSrc.includes('onPreview(event.share_token)')
+    );
+    check(
+      'guest view reads only the live public-event snapshot',
+      appSrc.includes("publicEvent?.status === 'released'") && !/adminEvent/.test(appSrc)
+    );
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
     fs.rmSync(entry, { force: true });
