@@ -13,7 +13,6 @@ export default function App() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [selectedDish, setSelectedDish] = useState(null);
-  const [notice, setNotice] = useState('');
 
   const loadPublic = useCallback(async (token) => {
     setLoading(true);
@@ -28,6 +27,18 @@ export default function App() {
     }
   }, []);
 
+  // Silent background refresh: re-reads the event without touching the
+  // loading indicator, so the page never flashes while the poll runs.
+  // A failed poll keeps the last good snapshot; the next tick retries.
+  const refreshPublic = useCallback(async (token) => {
+    try {
+      const data = await api.getPublicEvent(token);
+      setPublicEvent(data);
+    } catch {
+      // Ignore: keep showing the last good snapshot.
+    }
+  }, []);
+
   // There is NO public listing of events on the main page: without a
   // guest link there is nothing to load. A guest reaches an event only
   // through that event's own private guest link (?event=<share token>),
@@ -36,6 +47,23 @@ export default function App() {
     if (currentEventToken) loadPublic(currentEventToken);
     else setLoading(false);
   }, [currentEventToken, loadPublic]);
+
+  // Live menu: keep re-reading the event from the database every 4
+  // seconds for as long as a guest has this page open. Without this
+  // the menu is a one-time snapshot from when the link was opened, so
+  // when another guest takes the last serving of a dish, its balloons
+  // keep floating on this screen until a manual reload. With the poll,
+  // a sold-out dish's balloons disappear here within seconds (the
+  // balloon field is built from the dishes' remaining counts, which
+  // this refresh keeps current). Polls even before release, so a guest
+  // waiting on an unreleased link sees the event appear when the host
+  // releases it. Only ever re-reads the event behind this link's own
+  // share token — never any other event.
+  useEffect(() => {
+    if (mode !== 'guest' || !currentEventToken) return undefined;
+    const timer = window.setInterval(() => refreshPublic(currentEventToken), 4000);
+    return () => window.clearInterval(timer);
+  }, [mode, currentEventToken, refreshPublic]);
 
   useEffect(() => {
     if (selectedDish) {
@@ -52,6 +80,15 @@ export default function App() {
   }
 
   const event = publicEvent?.status === 'released' ? publicEvent.event : null;
+
+  // The form's dish, re-read from the live snapshot on every render:
+  // the 4-second poll keeps event.dishes current, so if another guest
+  // takes this dish's last serving while the form is open here, the
+  // live dish's remaining count drops to zero and the form is replaced
+  // with the sold-out notice below instead of letting this guest
+  // submit for a serving that no longer exists.
+  const liveSelectedDish =
+    selectedDish && event ? event.dishes.find((d) => d.id === selectedDish.id) ?? null : null;
 
   return (
     <div className="app">
@@ -79,11 +116,6 @@ export default function App() {
       {error && (
         <p className="error" role="alert">
           {error}
-        </p>
-      )}
-      {notice && (
-        <p className="ok-msg" role="status">
-          {notice}
         </p>
       )}
 
@@ -130,6 +162,11 @@ export default function App() {
             pinnedDishId={selectedDish ? selectedDish.id : null}
           />
 
+          {/* The list menu is rendered from the same live-refreshed
+              guest event as the balloon field (re-read from the
+              database every 4 seconds), so when a dish's last serving
+              is taken, it flips to "Sold out" here at the same moment
+              its balloons disappear — no reload needed. */}
           <details className="list-view">
             <summary>See the menu as a list</summary>
             <ul className="dish-list">
@@ -138,25 +175,50 @@ export default function App() {
                   <div>
                     <strong>{d.name}</strong>
                     {d.description && <span className="muted"> — {d.description}</span>}
-                    <span className="muted">
-                      {' '}
-                      · {d.remaining} of {d.total_servings} left
-                    </span>
+                    {d.remaining <= 0 ? (
+                      <span className="sold-out"> · Sold out</span>
+                    ) : (
+                      <span className="muted">
+                        {' '}
+                        · {d.remaining} of {d.total_servings} left
+                      </span>
+                    )}
                   </div>
                 </li>
               ))}
             </ul>
           </details>
 
-          {selectedDish && (
+          {selectedDish && liveSelectedDish && liveSelectedDish.remaining <= 0 && (
+            // The live refresh just learned another guest took this
+            // dish's last serving while the form was open here: say so
+            // plainly instead of letting this guest submit for a
+            // serving that no longer exists.
+            <div role="status" className="card">
+              <p>
+                Sorry — the last serving of <strong>{liveSelectedDish.name}</strong> was just
+                taken by another guest.
+              </p>
+              <button type="button" className="primary" onClick={() => setSelectedDish(null)}>
+                Pick another dish
+              </button>
+            </div>
+          )}
+
+          {selectedDish && liveSelectedDish && liveSelectedDish.remaining > 0 && (
             <ReserveForm
               eventId={event.id}
-              dish={selectedDish}
+              dish={liveSelectedDish}
               dishes={event.dishes}
               servingsPerPerson={event.servings_per_person}
               onClose={() => setSelectedDish(null)}
+              // The sign-up confirmation is shown by the form itself,
+              // right where the form was (next to the balloons) — it
+              // used to appear at the top of the page, where guests
+              // never saw it. Just re-read the event so the counts
+              // update at once; the 4-second poll would catch up
+              // anyway.
               onBooked={() => {
-                setNotice(`You're booked for ${selectedDish.name}.`);
                 loadPublic(event.share_token);
               }}
             />

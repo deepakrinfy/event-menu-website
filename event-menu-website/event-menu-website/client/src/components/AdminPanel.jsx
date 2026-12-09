@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { api, FLOAT_SPEEDS } from '../api';
+import { api, FLOAT_SPEEDS, formatSignUpTime } from '../api';
 
 /** Small "Copy link" button with a brief Copied confirmation. */
 function CopyButton({ text }) {
@@ -344,6 +344,41 @@ function ManageEvent({ eventId, pin, onClose, onChanged, onMsg }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // Live: while the admin has this event open, keep re-reading it
+  // every few seconds so the dish list updates on its own as guests
+  // sign up — servings counts drop and "Sold out" appears without a
+  // reload, the same live refresh the guest menu gets. The poll only
+  // updates the displayed event, never the in-progress edit form, so
+  // typing in "Edit event details" is never clobbered.
+  useEffect(() => {
+    const timer = window.setInterval(async () => {
+      try {
+        const data = await api.getAdminEvent(eventId, pin);
+        setEvent(data.event);
+      } catch {
+        // Ignore: keep showing the last good snapshot.
+      }
+    }, 4000);
+    return () => window.clearInterval(timer);
+  }, [eventId, pin]);
+
+  // Live: while the sign-up sheet is open, keep re-reading it every
+  // few seconds so new sign-ups show up on their own, with the
+  // sign-up time the database recorded for each.
+  const sheetOpen = sheet !== null;
+  useEffect(() => {
+    if (!sheetOpen) return undefined;
+    const timer = window.setInterval(async () => {
+      try {
+        const data = await api.getSignupSheet(eventId, pin);
+        setSheet(data);
+      } catch {
+        // Ignore: keep showing the last good snapshot.
+      }
+    }, 4000);
+    return () => window.clearInterval(timer);
+  }, [sheetOpen, eventId, pin]);
+
   if (!event) return <p className="muted">Loading…</p>;
 
   const guestLink = `${window.location.origin}/?event=${event.share_token}`;
@@ -645,13 +680,21 @@ function ManageEvent({ eventId, pin, onClose, onChanged, onMsg }) {
             e.preventDefault();
             setError('');
             try {
-              await api.preassign(eventId, pin, {
+              const res = await api.preassign(eventId, pin, {
                 dishId: Number(preassign.dishId),
                 name: preassign.name,
                 email: preassign.email,
                 phone: preassign.phone,
               });
-              onMsg(`Preassigned a serving for ${preassign.name}.`);
+              // The preassign response carries the sign-up time the
+              // database recorded for the reservation, so the
+              // confirmation names it — the same record the sign-up
+              // sheet shows.
+              const when =
+                res && res.reservation ? formatSignUpTime(res.reservation.created_at) : '';
+              onMsg(
+                `Preassigned a serving for ${preassign.name}${when ? ` — signed up ${when}` : ''}.`
+              );
               setPreassign({ dishId: '', name: '', email: '', phone: '' });
               refresh();
               if (sheet) loadSheet();
@@ -725,6 +768,13 @@ function ManageEvent({ eventId, pin, onClose, onChanged, onMsg }) {
                         {r.name && <strong>{r.name}</strong>}{' '}
                         {r.phone}
                         {r.email ? ` · ${r.email}` : ''}{' '}
+                        {/* The sign-up time the database recorded for
+                            this reservation — kept so any dispute about
+                            who signed up and when can be settled from
+                            the record. */}
+                        <span className="muted">
+                          · Signed up {formatSignUpTime(r.created_at)}
+                        </span>{' '}
                         <button
                           type="button"
                           className="link-btn danger-text"

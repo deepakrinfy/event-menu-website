@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { api, dishColor } from '../api';
+import { api, dishColor, formatSignUpTime } from '../api';
 
 /**
  * Reservation form opened when the cannon pops a balloon.
@@ -15,6 +15,10 @@ export default function ReserveForm({ eventId, dish, dishes, servingsPerPerson, 
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [done, setDone] = useState(false);
+  // The sign-up time the database recorded for this reservation
+  // (reservations.created_at) — shown in the confirmation below, so
+  // the guest sees exactly when they signed up.
+  const [signedUpAt, setSignedUpAt] = useState(null);
 
   const limit = Math.max(1, Number(servingsPerPerson) || 1);
 
@@ -23,7 +27,8 @@ export default function ReserveForm({ eventId, dish, dishes, servingsPerPerson, 
     setError('');
     setBusy(true);
     try {
-      await api.reserve({ eventId, dishId: dish.id, name, email, phone });
+      const res = await api.reserve({ eventId, dishId: dish.id, name, email, phone });
+      if (res && res.reservation) setSignedUpAt(res.reservation.created_at || null);
       setDone(true);
       if (onBooked) onBooked();
     } catch (err) {
@@ -36,6 +41,11 @@ export default function ReserveForm({ eventId, dish, dishes, servingsPerPerson, 
   const color = dishColor(dishes, dish.id);
 
   if (done) {
+    // The confirmation pops up right here, where the sign-up form
+    // just was — the guest fired the cannon and filled in the form
+    // down here, next to the balloons, so this is where they're
+    // looking. It names the exact sign-up time the database recorded,
+    // matching the admin's sign-up sheet.
     return (
       <div className="reserve-form success" role="status" id="reserve-form">
         <h3>You&apos;re booked for {dish.name} — see you there!</h3>
@@ -43,6 +53,9 @@ export default function ReserveForm({ eventId, dish, dishes, servingsPerPerson, 
           We saved one serving of {dish.name} for {name} ({phone}
           {email ? ` · ${email}` : ''}).
         </p>
+        {signedUpAt && (
+          <p>Signed up {formatSignUpTime(signedUpAt)}.</p>
+        )}
         <button type="button" onClick={onClose}>
           Done
         </button>

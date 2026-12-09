@@ -10,18 +10,34 @@
  * Needs: npm run build is NOT required (renders from source via esbuild).
  *
  * Covers:
- *  - desktop (1024px): 7 dishes x 1 serving -> 6 balloons at a time
+ *  - desktop (1024px): 7 dishes x 1 serving -> 7 balloons at a time
+ *    (6 on-screen target + 1 spare, so at least 3 are always visible)
  *  - pinned dish: the pinned dish's balloon is in the sky in 20/20 renders
- *    even though only 6 of 7 dishes fit (the 7th would otherwise rotate out)
- *  - phone (360px): 3 balloons at a time, note says "3 balloons float at
- *    a time on this screen"
- *  - small tablet (600px): 4 balloons at a time
+ *    even though only 7 of 8 dishes fit (the 8th would otherwise rotate out)
+ *  - phone (360px): 4 balloons at a time (3 + spare), note says
+ *    "4 balloons float at a time on this screen", balloons 64px wide
+ *  - small tablet (600px): 5 balloons at a time (4 + spare)
  *  - the pinned balloon replaces (not adds to) the visible set, so the
  *    count stays at the per-screen cap
  *  - cannon-only popping: balloons render as plain <div role="img">
  *    targets (never <button>), with no tap/click-to-pop handler — the
  *    only popBalloon call site is the cannon's hit test in fire() — and
  *    the hint says tapping a balloon doesn't pop it
+ *  - no pausing: no animation-play-state: paused rule anywhere, and no
+ *    copy claims hovering/touching pauses a balloon
+ *  - lateral sweep: balloons carry --lateral-x/--lateral-duration/
+ *    --lateral-delay, wide for normal dishes (>= 6px) and tiny for
+ *    very-fast dishes (<= 4px)
+ *  - fresh paths: the seed folds in a per-lap count and a return salt,
+ *    bumped when a balloon leaves the sky
+ *  - speed weighting: with 6 normal + 6 fast dishes (1 serving each),
+ *    the desktop visible set is 5 normal + 2 fast (fast takes about
+ *    one slot in three); with 6 normal + 6 fast + 6 very-fast dishes,
+ *    the first screen is still 5 normal + 2 fast + 0 very-fast —
+ *    very-fast takes only one slot in nine, so it never crowds the
+ *    first screen while slower tiers remain; with only very-fast
+ *    dishes left, they fill every slot at full frequency
+ *  - few servings: 2 servings show 2 balloons, never more than exist
  *
  * Uses the local esbuild binary only (no browser, no server).
  * Exits non-zero if any check fails.
@@ -56,6 +72,20 @@ function countBalloons(html) {
 
 function hasDish(html, dishId) {
   return html.includes(`data-dish-id="${dishId}"`);
+}
+
+// Map of data-dish-id -> balloon style string, for per-balloon assertions.
+function balloonStyles(html) {
+  const out = new Map();
+  const re = /data-dish-id="(\d+)" style="([^"]*)"/g;
+  let m;
+  while ((m = re.exec(html))) out.set(Number(m[1]), m[2]);
+  return out;
+}
+
+function styleVar(style, name) {
+  const m = new RegExp(`${name}:([\\d.]+)px`).exec(style || '');
+  return m ? parseFloat(m[1]) : null;
 }
 
 (async () => {
@@ -93,47 +123,62 @@ export function renderField(dishes, pinnedDishId) {
     };
     const { renderField } = require(bundle);
 
-    const dishes = Array.from({ length: 7 }, (_, i) => ({
-      id: i + 1,
-      event_id: 1,
-      name: `Dish ${i + 1}`,
-      description: '',
-      total_servings: 1,
-      remaining: 1,
-      float_speed: 'normal',
-    }));
+    const makeDishes = (count, speed = 'normal', servings = 1, startId = 1) =>
+      Array.from({ length: count }, (_, i) => ({
+        id: startId + i,
+        event_id: 1,
+        name: `Dish ${startId + i}`,
+        description: '',
+        total_servings: servings,
+        remaining: servings,
+        float_speed: speed,
+      }));
+
+    const dishes = makeDishes(7);
 
     console.log('\n== balloon field rendering ==');
 
-    // Desktop: 6 at a time.
+    // Desktop: 7 at a time (6 target + 1 spare).
     globalThis.window.innerWidth = 1024;
     const desktopHtml = renderField(dishes, null);
-    check('desktop shows 6 balloons at a time', countBalloons(desktopHtml) === 6, `got ${countBalloons(desktopHtml)}`);
-    check('desktop note states 6 per screen', desktopHtml.includes('6 balloons float at a time on this screen'));
+    check('desktop shows 7 balloons at a time (6 + spare)', countBalloons(desktopHtml) === 7, `got ${countBalloons(desktopHtml)}`);
+    check('desktop note states 7 per screen', desktopHtml.includes('7 balloons float at a time on this screen'));
 
-    // Pinned: dish 7 must be in the sky in every render, even though
-    // only 6 of 7 dishes fit on screen at once.
+    // Pinned: dish 8 must be in the sky in every render, even though
+    // only 7 of 8 dishes fit on screen at once.
+    const dishes8 = makeDishes(8);
     let pinnedHits = 0;
     let pinnedCountsOk = true;
     for (let i = 0; i < 20; i++) {
-      const html = renderField(dishes, 7);
-      if (hasDish(html, 7)) pinnedHits += 1;
-      if (countBalloons(html) !== 6) pinnedCountsOk = false;
+      const html = renderField(dishes8, 8);
+      if (hasDish(html, 8)) pinnedHits += 1;
+      if (countBalloons(html) !== 7) pinnedCountsOk = false;
     }
     check('pinned dish stays in the sky (20/20 renders)', pinnedHits === 20, `${pinnedHits}/20`);
-    check('pinned balloon replaces, not adds (still 6)', pinnedCountsOk);
+    check('pinned balloon replaces, not adds (still 7)', pinnedCountsOk);
 
-    // Phone: 3 at a time.
+    // Phone: 4 at a time (3 + spare), balloons shrunk to 64px.
     globalThis.window.innerWidth = 360;
     const phoneHtml = renderField(dishes, null);
-    check('phone shows 3 balloons at a time', countBalloons(phoneHtml) === 3, `got ${countBalloons(phoneHtml)}`);
-    check('phone note states 3 per screen', phoneHtml.includes('3 balloons float at a time on this screen'));
+    check('phone shows 4 balloons at a time (3 + spare)', countBalloons(phoneHtml) === 4, `got ${countBalloons(phoneHtml)}`);
+    check('phone note states 4 per screen', phoneHtml.includes('4 balloons float at a time on this screen'));
+    check(
+      'very narrow phone balloons are 64px wide',
+      (phoneHtml.match(/width:64px/g) || []).length === 4,
+      `got ${(phoneHtml.match(/width:64px/g) || []).length} 64px balloons`
+    );
 
-    // Small tablet: 4 at a time.
+    // Small tablet: 5 at a time (4 + spare).
     globalThis.window.innerWidth = 600;
     const tabletHtml = renderField(dishes, null);
-    check('small tablet shows 4 balloons at a time', countBalloons(tabletHtml) === 4, `got ${countBalloons(tabletHtml)}`);
-    check('tablet note states 4 per screen', tabletHtml.includes('4 balloons float at a time on this screen'));
+    check('small tablet shows 5 balloons at a time (4 + spare)', countBalloons(tabletHtml) === 5, `got ${countBalloons(tabletHtml)}`);
+    check('tablet note states 5 per screen', tabletHtml.includes('5 balloons float at a time on this screen'));
+
+    // Few servings: never more balloons than servings exist.
+    globalThis.window.innerWidth = 1024;
+    const twoHtml = renderField(makeDishes(2), null);
+    check('2 servings show exactly 2 balloons', countBalloons(twoHtml) === 2, `got ${countBalloons(twoHtml)}`);
+    check('2-serving note states 2 per screen', twoHtml.includes('2 balloons float at a time on this screen'));
 
     // Cannon-only popping: balloons are plain non-interactive targets.
     check('balloons render as div role="img"', desktopHtml.includes('role="img"'));
@@ -159,6 +204,125 @@ export function renderField(dishes, pinnedDishId) {
     );
     check('no "Tapping a balloon also pops it" in source', !fieldSrc.includes('Tapping a balloon also pops it'));
     check('no "tap or shoot" / "tap/shoot" copy in source', !/tap or shoot|tap\/shoot/.test(fieldSrc));
+
+    // No pausing: nothing may freeze a balloon on touch or hover.
+    const stylesCss = fs.readFileSync(path.join(ROOT, 'client', 'src', 'styles.css'), 'utf8');
+    check('no animation-play-state: paused rule in CSS', !stylesCss.includes('animation-play-state: paused'));
+    check('no "pauses its rise" copy in BalloonField', !fieldSrc.includes('pauses its rise'));
+    check('no "pauses its rise" copy in CSS', !stylesCss.includes('pauses its rise'));
+    check('no pause-on-hover claim in README', !fs.readFileSync(path.join(ROOT, 'README.md'), 'utf8').includes('pauses it so the cannon'));
+    check('no-pause statement in BalloonField comment', fieldSrc.includes('Nothing pauses a balloon'));
+
+    // Lateral sweep: balloons carry the lateral vars, wide for normal
+    // dishes and tiny for very-fast dishes.
+    check('CSS has balloon-lateral keyframes', stylesCss.includes('@keyframes lateral'));
+    check('balloon animation includes the lateral sweep', /animation:[^;]*lateral/.test(stylesCss));
+    const mixedHtml = renderField(
+      [
+        { id: 1, event_id: 1, name: 'Slow', description: '', total_servings: 1, remaining: 1, float_speed: 'normal' },
+        { id: 2, event_id: 1, name: 'Zippy', description: '', total_servings: 1, remaining: 1, float_speed: 'very_fast' },
+      ],
+      null
+    );
+    const styles = balloonStyles(mixedHtml);
+    const normalLateral = styleVar(styles.get(1), '--lateral-x');
+    const fastLateral = styleVar(styles.get(2), '--lateral-x');
+    check(
+      'normal balloon has a wide lateral sweep (>= 6px)',
+      normalLateral !== null && normalLateral >= 6,
+      `got ${normalLateral}px`
+    );
+    check(
+      'very-fast balloon has barely any lateral sweep (<= 4px)',
+      fastLateral !== null && fastLateral <= 4,
+      `got ${fastLateral}px`
+    );
+    check(
+      'balloons carry lateral duration/delay vars',
+      [...styles.values()].every((s) => s.includes('--lateral-duration') && s.includes('--lateral-delay'))
+    );
+
+    // Fresh paths: the seed folds in a per-lap count and a return salt.
+    check('lap counter ref exists', fieldSrc.includes('lapsRef'));
+    check('return-salt ref exists', fieldSrc.includes('pathSaltsRef'));
+    check('lap handler listens for rise-loop iterations', fieldSrc.includes("e.animationName !== 'rise'"));
+    check('seed folds in the lap count', fieldSrc.includes('lap * 7919'));
+    check('seed folds in the return salt', fieldSrc.includes('salt * 31337'));
+    check('salt bumps when a balloon leaves the sky', fieldSrc.includes('pathSaltsRef.current.set'));
+
+    // Speed weighting: 6 normal + 6 fast dishes, 1 serving each — the
+    // desktop visible set must be 5 normal + 2 fast (about one slot
+    // in three for the fast dishes), not an even split.
+    const weighted = [
+      ...makeDishes(6, 'normal', 1, 1),
+      ...makeDishes(6, 'fast', 1, 7),
+    ];
+    const weightedHtml = renderField(weighted, null);
+    const weightedIds = [...weightedHtml.matchAll(/data-dish-id="(\d+)"/g)].map((m) => Number(m[1]));
+    const normalShown = weightedIds.filter((id) => id <= 6).length;
+    const fastShown = weightedIds.filter((id) => id > 6).length;
+    check(
+      'fast dishes take about one slot in three (5 normal + 2 fast)',
+      normalShown === 5 && fastShown === 2,
+      `got ${normalShown} normal + ${fastShown} fast`
+    );
+
+    // Very-fast split: the old combined "quick" tier is gone — fast
+    // merges into normal at 2:1, then very-fast merges into that
+    // queue at 8:1, so exactly one very-fast entry per 9 queue slots.
+    check('no isQuick identifier in BalloonField', !fieldSrc.includes('isQuick'));
+    check('no quickEntries identifier in BalloonField', !fieldSrc.includes('quickEntries'));
+    check(
+      'fast merges into normal at 2:1',
+      fieldSrc.includes('mergeSparing(normalEntries, fastEntries, 2)')
+    );
+    check(
+      'very-fast merges into the queue at 8:1',
+      /mergeSparing\(\s*mergeSparing\(normalEntries, fastEntries, 2\),\s*veryFastEntries,\s*8,?\s*\)/.test(fieldSrc)
+    );
+
+    // Render-level: 6 normal + 6 fast + 6 very-fast dishes, 1 serving
+    // each — the first screen (7 slots) must be 5 normal + 2 fast +
+    // 0 very-fast, because the very-fast entry only lands in slot 9.
+    const allTiers = [
+      ...makeDishes(6, 'normal', 1, 1),
+      ...makeDishes(6, 'fast', 1, 7),
+      ...makeDishes(6, 'very_fast', 1, 13),
+    ];
+    const allTiersHtml = renderField(allTiers, null);
+    const allTiersIds = [...allTiersHtml.matchAll(/data-dish-id="(\d+)"/g)].map((m) => Number(m[1]));
+    const tiersNormal = allTiersIds.filter((id) => id <= 6).length;
+    const tiersFast = allTiersIds.filter((id) => id > 6 && id <= 12).length;
+    const tiersVeryFast = allTiersIds.filter((id) => id > 12).length;
+    check(
+      'very-fast takes only one slot in nine (0 in first screen)',
+      tiersNormal === 5 && tiersFast === 2 && tiersVeryFast === 0,
+      `got ${tiersNormal} normal + ${tiersFast} fast + ${tiersVeryFast} very-fast`
+    );
+
+    // Short queue: 2 normal + 1 fast + 1 very-fast, 1 serving each —
+    // once the slower tiers are dealt out the very-fast dish still
+    // appears (all 4 balloons, including the very-fast one).
+    const shortQueue = [
+      ...makeDishes(2, 'normal', 1, 1),
+      ...makeDishes(1, 'fast', 1, 3),
+      ...makeDishes(1, 'very_fast', 1, 4),
+    ];
+    const shortHtml = renderField(shortQueue, null);
+    check(
+      'very-fast still appears once slower tiers run out',
+      countBalloons(shortHtml) === 4 && hasDish(shortHtml, 4),
+      `got ${countBalloons(shortHtml)} balloons, very-fast shown: ${hasDish(shortHtml, 4)}`
+    );
+
+    // Once only fast dishes remain, they rotate at full frequency.
+    const fastOnly = makeDishes(6, 'very_fast', 2, 1);
+    const fastOnlyHtml = renderField(fastOnly, null);
+    check(
+      'only fast dishes left fill all 7 slots',
+      countBalloons(fastOnlyHtml) === 7,
+      `got ${countBalloons(fastOnlyHtml)}`
+    );
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
     fs.rmSync(entry, { force: true });

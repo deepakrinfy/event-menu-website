@@ -34,25 +34,41 @@ in bold directly below the logo in the page header on every view.
   fast) that sets how quickly its balloons rise. The admin picks it when
   adding a dish and can change it instantly from the "Float speed"
   dropdown on any dish in the admin dish list. Copying a menu keeps each
-  dish's speed. Guests see the speed in the list view.
+  dish's speed.
 - **Guest links stay private until release** — opening a link before release
   shows only a "not yet released" notice. No event name, no menu, nothing.
 - **Balloon game (guest view)** — one balloon per remaining serving, each
   labelled with its dish name. Balloons float in from the bottom, rise,
   fly off the top, then reappear. Each dish has its own **float speed** —
   Normal (13–20s to rise), Fast (3.75–5.75s) or Very fast (1.7–2.9s, much
-  harder to shoot) — set by the admin per dish. The sideways zigzag keeps pace with the speed too. Balloons spread out in separate lanes across the sky,
-  start at staggered heights, and their sideways drift and wander are
-  capped to the slack inside each balloon's own lane, so they never
-  overlap — even on a phone, where only 3 balloons float at a time (4 on
-  small tablets, 6 on wider screens) and balloons are slightly smaller.
-  Float start times are staggered evenly so they can't bunch together.
-  When more servings exist, sets rotate about every 15 seconds, and a
-  note under the sky says how many balloons are floating on the current
-  screen size. Hovering or touching a balloon pauses it so the cannon
-  can be lined up under it. While a dish's sign-up form is open, one of that dish's
-  balloons stays pinned in the sky, so the dish never disappears from
-  view mid-sign-up.
+  harder to shoot) — set by the admin per dish. The sideways zigzag keeps pace with the speed too, and slow-rising balloons also sweep
+  wide from side to side as they climb (fast balloons barely do). Every
+  balloon gets a fresh random path each lap and each time it rotates back
+  in, so the same dish never floats the same route twice. Nothing pauses
+  a balloon — touching or hovering one never freezes it. Balloons spread
+  out in separate lanes across the sky, start at staggered heights, and
+  their sideways drift and wander are capped to the slack inside each
+  balloon's own lane, so they never overlap — even on a phone, where 3
+  balloons float at a time (4 on small tablets, 6 on wider screens) plus
+  a spare whenever it fits, so at least 3 are always on screen, and
+  balloons are slightly smaller (64px on very narrow phones). Float start
+  times are staggered evenly so they can't bunch together. When more
+  servings exist, sets rotate about every 15 seconds, and a note under
+  the sky says how many balloons are floating on the current screen size.
+  While any normal-speed dish still has servings, fast dishes come up
+  only about one slot in three and very-fast dishes only about one slot
+  in nine — on a phone, one very-fast balloon per three screens. A speed
+  tier rotates at full frequency only once it is the only one left. While a dish's sign-up form is
+  open, one of that dish's balloons stays pinned in the sky, so the dish
+  never disappears from view mid-sign-up. The guest view re-reads the
+  menu from the database every 4 seconds, so when another guest takes a
+  dish's last serving its balloons disappear from every open screen
+  within seconds; if that happens while its sign-up form is open, the
+  form is replaced with a notice that the last serving was just taken,
+  with a button to pick another dish. After signing up, the "You're
+  booked" confirmation pops up right where the sign-up form was, next
+  to the balloons, and names the exact sign-up time the database
+  recorded — it no longer appears at the top of the page.
 - **Cannon game** — a cannon sits at the bottom of the balloon panel. Drag
   it across the screen (or use the slider, arrow buttons, or arrow keys),
   aim with the dashed line, and hit **Fire**. The bullet pops the first
@@ -71,6 +87,11 @@ in bold directly below the logo in the page header on every view.
   any insert that would push a dish past its servings, so concurrent
   sign-ups can never overbook a dish — the loser gets a "sold out"
   message. The sign-up sheet and its PDF list each guest phone-first.
+  Every sign-up is stamped with the exact time the database recorded
+  it (`reservations.created_at`) — the confirmation shows it, and the
+  sign-up sheet lists "Signed up" with the date and time per guest, so
+  any dispute about who signed up and when can be settled from the
+  record.
 - **Admin** — enter your creator email to see **only the events you
   created**. Unlock an event with its own PIN to edit it, add/edit/delete
   dishes (including each dish's float speed — Normal, Fast, or Very fast),
@@ -79,14 +100,19 @@ in bold directly below the logo in the page header on every view.
   frees that serving back onto the menu). You can also **preassign a dish**
   to someone by name and phone (email optional) — it counts as a real
   reservation, takes a serving, follows the same servings-per-person
-  limit, and works even before the event is released.
+  limit, and works even before the event is released. While an event is
+  open, the dish list and the open sign-up sheet re-read from the
+  database every 4 seconds, so new sign-ups and sold-out dishes show up
+  on their own without a reload.
   You can also **copy a menu**
   from one of your own previous events, when creating a new event or into
   an existing one. Copying across different emails is blocked server-side.
 - **List view** — a collapsed "See the menu as a list" alternative to the
   balloons, for guests who prefer it. It is view-only: it shows each dish
   with its description and servings left, but has no reserve option — guests
-  sign up only by popping a balloon or firing the cannon.
+  sign up only by popping a balloon or firing the cannon. It reads the same
+  live-refreshed menu as the balloons, so a dish flips to "Sold out" here
+  at the same moment its balloons disappear.
 
 ## Technology stack
 

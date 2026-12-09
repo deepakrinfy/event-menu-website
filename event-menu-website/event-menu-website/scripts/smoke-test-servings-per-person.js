@@ -22,6 +22,19 @@
  *  - the per-dish servings cap still works (guest + preassign sold out)
  *  - default-1 event: one serving per phone, then 409 on a 2nd dish
  *  - guest view (/api/public-event) returns servings_per_person
+ *  - live menu refresh: a fresh read of the guest event after another
+ *    guest takes the last serving shows remaining 0, so the guest
+ *    view's 4-second poll drops sold-out balloons within seconds; the
+ *    sign-up form is replaced with a sold-out notice (with a
+ *    pick-another-dish button) when its dish's live remaining hits 0
+ *  - the guest list menu flips a dish to "Sold out" as soon as its
+ *    last serving is taken (same live data as the balloons), and the
+ *    admin dish list + open sign-up sheet re-read every 4 seconds too
+ *  - sign-up timestamps: guest reserve and admin preassign responses
+ *    carry the created_at the database recorded; the sign-up sheet
+ *    (JSON + PDF) lists it per reservation; the guest confirmation
+ *    shows it, in place where the sign-up form was — the old
+ *    top-of-page notice is gone
  *  - sign-up sheet PDF lists phone before email and states the
  *    servings-per-person limit
  *  - phone normalization: +1 (412) 555-0134 == 412-555-0134
@@ -211,6 +224,7 @@ async function freshDbRun() {
       body: JSON.stringify({ eventId, dishId: dishIds.d1, email: '', name: 'Ana', phone: '+1 (412) 555-0134' }),
     });
     check('reserve dish 1 with +1 (412) 555-0134, empty email', r1.status === 201, `status ${r1.status}, ${r1.data && r1.data.error}`);
+    check('guest reserve response carries the recorded sign-up time', r1.data && r1.data.reservation && typeof r1.data.reservation.created_at === 'string' && !Number.isNaN(Date.parse(String(r1.data.reservation.created_at).replace(' ', 'T'))), `created_at ${r1.data && r1.data.reservation && r1.data.reservation.created_at}`);
     const r2 = await req(base, '/api/reserve', {
       method: 'POST',
       body: JSON.stringify({ eventId, dishId: dishIds.d2, name: 'Ana', phone: '412-555-0134' }),
@@ -272,6 +286,7 @@ async function freshDbRun() {
       body: JSON.stringify({ pin: PIN, dishId: dishIds.d3, name: 'Cara', phone: '412-555-0300' }),
     });
     check('preassign for a new phone succeeds', preOk.status === 201, `status ${preOk.status}, ${preOk.data && preOk.data.error}`);
+    check('preassign response carries the recorded sign-up time', preOk.data && preOk.data.reservation && typeof preOk.data.reservation.created_at === 'string' && !Number.isNaN(Date.parse(String(preOk.data.reservation.created_at).replace(' ', 'T'))), `created_at ${preOk.data && preOk.data.reservation && preOk.data.reservation.created_at}`);
 
     // Same email, two different phones: email is no longer the identity.
     const e1 = await req(base, '/api/reserve', {
@@ -300,6 +315,16 @@ async function freshDbRun() {
       body: JSON.stringify({ pin: PIN, dishId: dishIds.single, name: 'Third', phone: '412-555-0602' }),
     });
     check('over-cap admin preassign refused as sold out', overPre.status === 409 && /sold out/i.test(overPre.data.error || ''), `status ${overPre.status}, ${overPre.data && overPre.data.error}`);
+
+    // Live refresh: a fresh read of the guest event sees the sell-out,
+    // so the 4-second poll on an open guest screen drops the dish's
+    // balloons within seconds of another guest taking the last serving.
+    const pubAfter = await req(base, '/api/public-event?token=' + encodeURIComponent(token));
+    const pubDishes = (pubAfter.data && pubAfter.data.event && pubAfter.data.event.dishes) || [];
+    const singleAfter = pubDishes.find((d) => d.id === dishIds.single);
+    check('fresh guest-event read shows the 1-serving dish sold out', pubAfter.status === 200 && singleAfter && singleAfter.remaining === 0, `remaining ${singleAfter && singleAfter.remaining}`);
+    const d1After = pubDishes.find((d) => d.id === dishIds.d1);
+    check('fresh guest-event read still shows dishes with servings left', d1After && d1After.remaining > 0, `remaining ${d1After && d1After.remaining}`);
 
     // Default-1 event: one serving per phone, then 409; PATCH raises it.
     const dflt1 = await req(base, '/api/reserve', {
@@ -337,6 +362,15 @@ async function freshDbRun() {
     check('sign-up sheet PDF downloads', pdf.status === 200 && pdf.buf.length > 500, `status ${pdf.status}, ${pdf.buf.length} bytes`);
     check('PDF lists phone before email', phoneIdx !== -1 && emailIdx !== -1 && phoneIdx < emailIdx, `phone@${phoneIdx}, email@${emailIdx}`);
     check('PDF states the servings-per-person limit', pdfText.indexOf('Servings per person: 2') !== -1);
+
+    // Sign-up sheet JSON lists every reservation with the time the
+    // database recorded for it — the record kept for disputes.
+    const sheet = await req(base, '/api/admin/events/' + eventId + '/signup-sheet?pin=' + PIN);
+    const sheetRows = (sheet.data && sheet.data.dishes ? sheet.data.dishes : []).flatMap((d) => d.reservations || []);
+    check('sign-up sheet JSON lists reservations with a recorded time', sheet.status === 200 && sheetRows.length > 0 && sheetRows.every((r) => r.created_at), `rows ${sheetRows.length}`);
+    const dishRes = await req(base, '/api/admin/events/' + eventId + '/dishes/' + dishIds.d1 + '/reservations?pin=' + PIN);
+    const dishRows = (dishRes.data && dishRes.data.reservations) || [];
+    check('per-dish reservations list carries the recorded time', dishRes.status === 200 && dishRows.length > 0 && dishRows.every((r) => r.created_at), `rows ${dishRows.length}`);
   } finally {
     await stopServer(server);
   }
@@ -536,6 +570,10 @@ async function unitAndBundleChecks() {
   check('guest form labels phone required', reserveSrc.includes('Phone (required'));
   check('guest form no longer requires email', !/type="email"\s*\n\s*required/.test(reserveSrc));
   check('guest form states the per-person limit', reserveSrc.includes('servings per person at this event'));
+  check('guest confirmation shows the recorded sign-up time', reserveSrc.includes('Signed up {formatSignUpTime(signedUpAt)}') && reserveSrc.includes('res.reservation.created_at'));
+
+  const apiSrc = fs.readFileSync(path.join(ROOT, 'client', 'src', 'api.js'), 'utf8');
+  check('api exports formatSignUpTime', apiSrc.includes('export function formatSignUpTime'));
 
   const adminSrc = fs.readFileSync(path.join(ROOT, 'client', 'src', 'components', 'AdminPanel.jsx'), 'utf8');
   check('create form has Servings per person', adminSrc.includes('Servings per person (across all dishes'));
@@ -543,12 +581,25 @@ async function unitAndBundleChecks() {
   check('admin shows the limit in the event view', adminSrc.includes('Servings per person:'));
   check('preassign requires phone, email optional', adminSrc.includes('Phone (required)') && adminSrc.includes('Their email (optional)'));
   check('sign-up sheet lists phone before email', adminSrc.includes('{r.phone}') && adminSrc.indexOf('{r.phone}') < adminSrc.indexOf('· ${r.email}'));
+  check('sign-up sheet rows show the recorded sign-up time', adminSrc.includes('Signed up {formatSignUpTime(r.created_at)}'));
+  check('admin dish list re-reads every 4 seconds', (adminSrc.match(/setInterval/g) || []).length >= 2 && (adminSrc.match(/, 4000\)/g) || []).length >= 2 && adminSrc.includes('api.getAdminEvent(eventId, pin)'));
+  check('open sign-up sheet re-reads every 4 seconds', adminSrc.includes('api.getSignupSheet(eventId, pin)'));
+  check('admin poll never clobbers the in-progress edit form', adminSrc.includes('never the in-progress edit form'));
+  check('preassign confirmation names the recorded time', adminSrc.includes('formatSignUpTime(res.reservation.created_at)'));
 
   const pdfSrc = fs.readFileSync(path.join(ROOT, 'server', 'src', 'pdf.js'), 'utf8');
   check('PDF lists phone before email', pdfSrc.indexOf("if (r.phone) parts.push(r.phone)") < pdfSrc.indexOf("if (r.email) parts.push(r.email)"));
 
   const appSrc = fs.readFileSync(path.join(ROOT, 'client', 'src', 'App.jsx'), 'utf8');
   check('guest event page shows the per-person limit', appSrc.includes('Each person can sign up for up to'));
+  check('guest view re-reads the event every 4 seconds', /setInterval\(\(\) => refreshPublic\(currentEventToken\), 4000\)/.test(appSrc));
+  check('live refresh runs only in guest mode with a link', appSrc.includes("mode !== 'guest' || !currentEventToken"));
+  check('live refresh is silent (loading set only by the first load)', (appSrc.match(/setLoading\(true\)/g) || []).length === 1);
+  check('sold-out form state shows the just-taken notice', /was just\s+taken by another guest/.test(appSrc) && appSrc.includes('Pick another dish'));
+  check('sold-out notice is gated on the live dish hitting zero', appSrc.includes('liveSelectedDish.remaining <= 0'));
+  check('sign-up form receives the live dish, not the snapshot', appSrc.includes('dish={liveSelectedDish}'));
+  check('guest list menu flips a dish to "Sold out"', appSrc.includes('Sold out') && appSrc.includes('sold-out'));
+  check('no top-of-page sign-up notice remains', !appSrc.includes('setNotice'));
 
   const distDir = path.join(ROOT, 'client', 'dist', 'assets');
   const jsFiles = fs.existsSync(distDir) ? fs.readdirSync(distDir).filter((f) => f.endsWith('.js')) : [];
@@ -557,6 +608,9 @@ async function unitAndBundleChecks() {
   check('built bundle contains Servings per person', bundle.includes('Servings per person'));
   check('built bundle contains the phone-required label', bundle.includes('Phone (required'));
   check('built bundle contains the email-optional label', bundle.includes('Email (optional)'));
+  check('built bundle contains the sold-out notice', bundle.includes('was just taken by another guest'));
+  check('built bundle contains "Signed up"', bundle.includes('Signed up'));
+  check('built bundle contains "Sold out"', bundle.includes('Sold out'));
 }
 
 (async () => {

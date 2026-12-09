@@ -403,14 +403,17 @@ async function timingAndBundleChecks() {
   }
 
   const fieldSrc = fs.readFileSync(path.join(ROOT, 'client', 'src', 'components', 'BalloonField.jsx'), 'utf8');
-  check('BalloonField uses per-dish rise range', fieldSrc.includes('riseRangeFor(dish.float_speed)'));
-  check('BalloonField zigzag pace follows dish speed', fieldSrc.includes('wanderRangeFor(dish.float_speed)'));
-  check('BalloonField assigns spread-out lanes', fieldSrc.includes('lane') && fieldSrc.includes('jitterA'));
+  // Rise/zigzag ranges now come from the dish's speed via a local
+  // `speed` variable, with the actual values dealt from the per-balloon
+  // seed (fresh path every lap and every return to the sky).
+  check('BalloonField uses per-dish rise range', fieldSrc.includes('riseRangeFor(speed)') && fieldSrc.includes("b.dish.float_speed ?? 'normal'"));
+  check('BalloonField zigzag pace follows dish speed', fieldSrc.includes('wanderRangeFor(speed)') && fieldSrc.includes("b.dish.float_speed ?? 'normal'"));
+  check('BalloonField assigns spread-out lanes', fieldSrc.includes('laneWidthPct') && fieldSrc.includes('driftPct'));
   check('BalloonField staggers start heights', fieldSrc.includes('startBottom'));
-  check('BalloonField staggers start times evenly', fieldSrc.includes('delayJitter') && fieldSrc.includes('(i / visible.length) * riseSeconds'));
+  check('BalloonField staggers start times evenly', fieldSrc.includes('(i / visible.length) * riseSeconds') && fieldSrc.includes('rand01(seed + 16)'));
   check('BalloonField caps drift to lane slack', fieldSrc.includes('maxDriftPct') && fieldSrc.includes('laneWidthPct / 2 - halfPct'));
   check('BalloonField caps balloons per screen (3/4/6)', fieldSrc.includes("tier === 'phone' ? 3 : tier === 'tablet' ? 4 : 6"));
-  check('BalloonField uses smaller balloons on phones', fieldSrc.includes('Math.round(rand(64, 84))'));
+  check('BalloonField uses smaller balloons on phones', fieldSrc.includes('viewportWidth < 380') && fieldSrc.includes('Math.round(64 + rand01(seed + 15) * 20)'));
   check('BalloonField pins a balloon while the form is open', fieldSrc.includes('pinnedDishId') && fieldSrc.includes('pinned'));
   check('BalloonField note states balloons per screen', fieldSrc.includes('float at a time on this screen'));
 

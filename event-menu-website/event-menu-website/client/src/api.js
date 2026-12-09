@@ -89,3 +89,25 @@ export function wanderRangeFor(speed) {
   const s = FLOAT_SPEEDS.find((f) => f.value === speed);
   return s ? s.wander : [2.6, 4.6];
 }
+
+/**
+ * Sign-up times are shown to the minute — precise enough to settle who
+ * signed up when, without seconds noise. The underlying record
+ * (reservations.created_at in the database) keeps full precision.
+ * Handles both the Postgres ISO timestamp and the SQLite fallback's
+ * 'YYYY-MM-DD HH:MM:SS' (UTC) string.
+ */
+export function formatSignUpTime(value) {
+  if (!value) return '';
+  let s = String(value);
+  if (/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}/.test(s)) s = s.replace(' ', 'T') + 'Z';
+  const d = new Date(s);
+  if (Number.isNaN(d.getTime())) return s;
+  return d.toLocaleString([], {
+    month: 'short',
+    day: 'numeric',
+    year: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit',
+  });
+}

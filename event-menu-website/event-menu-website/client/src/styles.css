@@ -18,6 +18,7 @@ button.secondary { background: #f1f1f1; }
 button.fire-btn { background: #e63946; color: #fff; border-color: #e63946; font-weight: 700; }
 .link-btn { background: none; border: none; color: #1a73e8; padding: 4px 0; text-decoration: underline; }
 .danger-text { color: #b3261e; }
+.sold-out { color: #b3261e; font-weight: 600; }
 input, select { font: inherit; padding: 8px 10px; border: 1px solid #aaa; border-radius: 8px; width: 100%; }
 label { display: block; font-weight: 600; margin: 10px 0; }
 label input, label select { margin-top: 4px; font-weight: 400; }
@@ -48,9 +49,13 @@ code { background: #eee; padding: 1px 5px; border-radius: 4px; overflow-wrap: an
   touch-action: manipulation;
 }
 /* Balloons are not clickable — only a cannon hit pops one — so no
-   pointer cursor and no hover grow; they are pure targets. Hovering
-   one still pauses its rise and sway, so the cannon can be lined up
-   under it. */
+   pointer cursor and no hover grow; they are pure targets. Nothing
+   pauses a balloon: a touch or a hover must never freeze one in place,
+   or even the fastest balloon would become an easy, stationary target.
+   Each balloon rises on its own loop (rise), glides slowly side to
+   side (lateral — a wide, lazy S-curve for slow-rising balloons,
+   barely there for the fast ones), and zigzags left and right on its
+   child (sway). */
 .balloon {
   position: absolute;
   /* Start of the rise: body bottom 70px above the panel bottom, so the
@@ -65,7 +70,8 @@ code { background: #eee; padding: 1px 5px; border-radius: 4px; overflow-wrap: an
   font-weight: 700;
   cursor: default;
   box-shadow: inset -6px -8px 14px rgba(0,0,0,0.18), inset 6px 8px 12px rgba(255,255,255,0.35), 0 6px 12px rgba(0,0,0,0.18);
-  animation: rise var(--rise) linear var(--delay) infinite backwards;
+  animation: rise var(--rise) linear var(--delay) infinite backwards,
+    lateral var(--lateral-duration, 7s) ease-in-out var(--lateral-delay, 0s) infinite alternate;
 }
 .balloon::after {
   content: "";
@@ -76,8 +82,6 @@ code { background: #eee; padding: 1px 5px; border-radius: 4px; overflow-wrap: an
   border: 6px solid transparent;
   border-top: 8px solid rgba(0,0,0,0.25);
 }
-.balloon:hover, .balloon:active { animation-play-state: paused; }
-.balloon:hover .balloon-sway, .balloon:active .balloon-sway { animation-play-state: paused; }
 .balloon-sway { display: flex; align-items: center; justify-content: center; width: 100%; height: 100%; animation: sway var(--sway) ease-in-out infinite alternate; }
 .balloon-label { display: block; text-align: center; font-size: 13px; line-height: 1.2; padding: 0 8px; overflow-wrap: anywhere; text-shadow: 0 1px 2px rgba(0,0,0,0.35); }
 
@@ -87,6 +91,10 @@ code { background: #eee; padding: 1px 5px; border-radius: 4px; overflow-wrap: an
   70%  { bottom: 112%; left: var(--leftB); opacity: 1; }
   71%  { opacity: 0; }
   100% { bottom: var(--startBottom, 70px); left: var(--leftA); opacity: 0; }
+}
+@keyframes lateral {
+  from { transform: translateX(calc(var(--lateral-x, 0px) * -1)); }
+  to   { transform: translateX(var(--lateral-x, 0px)); }
 }
 @keyframes sway {
   from { transform: translateX(calc(var(--zig) * -1)); }
