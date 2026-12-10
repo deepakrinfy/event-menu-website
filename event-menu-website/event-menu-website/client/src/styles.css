@@ -54,6 +54,17 @@ code { background: #eee; padding: 1px 5px; border-radius: 4px; overflow-wrap: an
 /* Brief "Saved" confirmation next to a dish's float-speed dropdown. */
 .saved-note { color: #146c2e; font-weight: 600; white-space: nowrap; }
 
+/* ---------- sold-out strip ---------- */
+/* Dishes with no servings left, in a compact strip at the very top of
+   the shooting field, above the balloon flight area — clear of the
+   balloon lanes, the cannon, its aim line and the bullet path. Greyed
+   pills: the strip follows the live menu data, so a dish appears here
+   as soon as it sells out and leaves again if a serving is freed. */
+.sold-out-strip { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 6px; margin-bottom: 10px; }
+.sold-out-pill { display: inline-flex; align-items: center; gap: 6px; border: 1px dashed #cfd8dc; border-radius: 999px; padding: 4px 10px; font-size: 12px; color: #666; background: #fff; }
+.sold-out-pill-name { font-weight: 500; }
+.sold-out-pill-tag { font-weight: 600; color: #b3261e; }
+
 /* ---------- balloon game ---------- */
 .game { margin: 12px 0; }
 .game-hint { font-size: 15px; }

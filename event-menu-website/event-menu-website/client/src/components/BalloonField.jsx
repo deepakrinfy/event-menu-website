@@ -3,6 +3,146 @@ import { dishColor, riseRangeFor, wanderRangeFor } from '../api';
 
 const ROTATE_MS = 15000;
 
+// Per-dish serving cooldown (fast and very-fast dishes only). Pure
+// helpers, exported so the smoke tests can drive them with explicit
+// timestamps instead of real wall-clock time.
+export const FAST_COOLDOWN_MS = 10_000;
+export const VERY_FAST_COOLDOWN_MS = 20_000;
+export const MIN_BALLOONS_ON_SCREEN = 3;
+
+export function speedOfDish(dish) {
+  return dish.float_speed ?? 'normal';
+}
+
+export function cooldownMsFor(dish) {
+  const sp = speedOfDish(dish);
+  return sp === 'very_fast' ? VERY_FAST_COOLDOWN_MS : sp === 'fast' ? FAST_COOLDOWN_MS : 0;
+}
+
+// The cooldown rule switches off entirely when either no dish with
+// servings remaining is normal speed (only fast and very-fast dishes
+// are left) or five or fewer dishes still have servings remaining.
+export function cooldownActiveFor(dishes) {
+  const withServings = dishes.filter((d) => d.remaining > 0);
+  return withServings.length > 5 && withServings.some((d) => speedOfDish(d) === 'normal');
+}
+
+// Record mounts for the cooldown clock: a serving that just entered
+// the sky starts (or restarts) its dish's cooldown clock. `visible`
+// is the picked set of { dish, index } entries, `prevVisibleKeys`
+// the entry keys visible on the previous render, `lastMount` a
+// Map<dishId, { index, at }> mutated in place.
+export function recordMounts(visible, prevVisibleKeys, lastMount, now) {
+  for (const entry of visible) {
+    const key = `${entry.dish.id}-${entry.index}`;
+    if (!prevVisibleKeys.has(key)) {
+      lastMount.set(entry.dish.id, { index: entry.index, at: now });
+    }
+  }
+}
+
+// Choose the visible set from the rotation queue. With cooldowns on,
+// entries whose dish is still cooling down are skipped; the caller
+// retries with `ignoreCooldown` when skipping would empty the sky or
+// thin it below the guaranteed minimum, so the sky never stalls.
+// `lastMount` maps each dish to its most recently mounted serving
+// and when it mounted; `prevVisibleKeys` holds the entry keys
+// visible on the previous render, so servings that mount as part of
+// THIS pick also start their dish's cooldown and two servings of a
+// fast or very-fast dish can never mount in the same pick.
+export function pickVisibleSet({
+  entries,
+  start,
+  count,
+  lastMount,
+  prevVisibleKeys,
+  now,
+  cooldownActive,
+}) {
+  const pick = (ignoreCooldown) => {
+    const picked = [];
+    if (count <= 0 || entries.length === 0) return picked;
+    const freshMounts = new Map();
+    const notePicked = (entry) => {
+      const key = `${entry.dish.id}-${entry.index}`;
+      if (!prevVisibleKeys.has(key)) freshMounts.set(entry.dish.id, entry.index);
+    };
+    const onCooldown = (entry) => {
+      if (ignoreCooldown || !cooldownActive) return false;
+      const cd = cooldownMsFor(entry.dish);
+      if (cd <= 0) return false;
+      const last = lastMount.get(entry.dish.id);
+      if (last && last.index !== entry.index && now - last.at < cd) return true;
+      const fresh = freshMounts.get(entry.dish.id);
+      return fresh !== undefined && fresh !== entry.index;
+    };
+    // First pass: at most one balloon per dish, so multiple servings
+    // of the same dish never float together while other dishes are
+    // still waiting for a turn on screen.
+    const seenDishes = new Set();
+    for (let step = 0; step < entries.length && picked.length < count; step++) {
+      const entry = entries[(start + step) % entries.length];
+      if (!entry || seenDishes.has(entry.dish.id)) continue;
+      if (onCooldown(entry)) continue;
+      seenDishes.add(entry.dish.id);
+      picked.push(entry);
+      notePicked(entry);
+    }
+    // Second pass: only when there aren't enough different dishes to
+    // fill the screen do extra servings of a dish join in, taken in
+    // the spread order so they still arrive one at a time per dish.
+    if (picked.length < count) {
+      const shown = new Set(picked.map((v) => `${v.dish.id}-${v.index}`));
+      for (let step = 0; step < entries.length && picked.length < count; step++) {
+        const entry = entries[(start + step) % entries.length];
+        if (!entry) continue;
+        const key = `${entry.dish.id}-${entry.index}`;
+        if (shown.has(key)) continue;
+        if (onCooldown(entry)) continue;
+        shown.add(key);
+        picked.push(entry);
+        notePicked(entry);
+      }
+    }
+    return picked;
+  };
+  let picked = pick(false);
+  if (picked.length === 0 && entries.length > 0) {
+    // Every dish was on cooldown at once — never leave the sky
+    // empty: ignore the cooldown for this pick.
+    picked = pick(true);
+  } else if (picked.length < Math.min(MIN_BALLOONS_ON_SCREEN, count)) {
+    // Keep the guaranteed minimum of balloons in the sky: top the
+    // set up from the no-cooldown pick rather than let cooldowns
+    // thin the sky below that minimum.
+    const floor = Math.min(MIN_BALLOONS_ON_SCREEN, count);
+    const extra = pick(true);
+    const have = new Set(picked.map((v) => `${v.dish.id}-${v.index}`));
+    for (const entry of extra) {
+      if (picked.length >= floor) break;
+      const key = `${entry.dish.id}-${entry.index}`;
+      if (have.has(key)) continue;
+      have.add(key);
+      picked.push(entry);
+    }
+  }
+  return picked;
+}
+
+// Hit test: a balloon only counts as hit while its centre is actually
+// inside the field's visible bounds (the sky panel rect, on all four
+// edges). One that has floated or drifted outside the panel — past
+// any edge — cannot be shot, even if the bullet passes within the
+// usual tolerance of its centre.
+export function balloonCentreInField(cx, cy, panelRect) {
+  return !(
+    cx < panelRect.left ||
+    cx > panelRect.right ||
+    cy < panelRect.top ||
+    cy > panelRect.bottom
+  );
+}
+
 function clamp(v, min, max) {
   return Math.min(max, Math.max(min, v));
 }
@@ -58,9 +198,28 @@ function rand01(seed) {
  * - While a dish's sign-up form is open, one of that dish's balloons is
  *   pinned to the sky: the popped balloon comes back after its burst and
  *   keeps floating until the guest submits or cancels.
+ * - Per-dish serving cooldown (fast and very-fast dishes only): once a
+ *   serving of a dish mounts, no OTHER serving of the same dish may
+ *   mount for a while — 10 seconds for a fast dish, 20 seconds for a
+ *   very-fast dish; normal dishes never wait. The clock starts when
+ *   the serving mounts and applies per dish across all its servings.
+ *   The rule switches off entirely once either no dish with servings
+ *   remaining is normal speed (only fast and very-fast dishes are
+ *   left) or five or fewer dishes still have servings remaining. If
+ *   skipping on-cooldown dishes would empty the sky, the cooldown is
+ *   ignored for that pick, and the set is topped up to the guaranteed
+ *   minimum of 3 balloons from the no-cooldown pick.
+ * - Sold-out dishes (0 servings left) show as compact greyed pills
+ *   in a strip at the very top of the field, above the balloon flight
+ *   area and clear of the cannon, its aim line and the bullet path.
+ *   The strip follows the live menu data and renders nothing when no
+ *   dish is sold out.
  * - A movable cannon at the bottom fires a bullet straight up; the first
  *   balloon the bullet touches pops. Firing the cannon is the ONLY way
- *   to pop a balloon — tapping a balloon does nothing.
+ *   to pop a balloon — tapping a balloon does nothing. A balloon only
+ *   counts as hit while its centre is actually inside the field's
+ *   visible bounds: one that has floated outside the panel cannot be
+ *   shot, even if the bullet passes close to it.
  */
 export default function BalloonField({ dishes, onPop, pinnedDishId = null, formOpen = false }) {
   const panelRef = useRef(null);
@@ -245,6 +404,10 @@ export default function BalloonField({ dishes, onPop, pinnedDishId = null, formO
   // Keys of the balloons mounted on the previous render, so the effect
   // below can tell which balloons just left the sky.
   const prevVisibleRef = useRef(new Set());
+  // Per-dish serving cooldown clock: for each dish, which serving most
+  // recently mounted and when (written by the mount/departure effect
+  // below, which diffs the visible set on every render).
+  const lastMountRef = useRef(new Map());
 
   useEffect(() => {
     setWave(0);
@@ -259,30 +422,24 @@ export default function BalloonField({ dishes, onPop, pinnedDishId = null, formO
 
   // Visible set: walk the queue from the wave offset (wrapping). First pass
   // takes at most one balloon per dish; only backfill with extra servings
-  // of a dish when fewer distinct dishes than slots are waiting.
+  // of a dish when fewer distinct dishes than slots are waiting. The
+  // pick also enforces the per-dish serving cooldown for fast and
+  // very-fast dishes (see pickVisibleSet): a dish whose serving just
+  // mounted holds its other servings back for 10s (fast) or 20s
+  // (very fast), unless the rule is switched off or the sky would
+  // otherwise stall or thin below the guaranteed minimum.
+  const cooldownActive = cooldownActiveFor(dishes);
   const alive = balloons.filter((b) => !popped.has(b.key));
-  const visible = (() => {
-    if (alive.length === 0) return [];
-    const start = (wave * mountLimit) % alive.length;
-    const ordered = [];
-    for (let i = 0; i < alive.length; i++) ordered.push(alive[(start + i) % alive.length]);
-    const picked = [];
-    const seen = new Set();
-    for (const b of ordered) {
-      if (picked.length >= mountLimit) break;
-      if (!seen.has(b.dish.id)) {
-        seen.add(b.dish.id);
-        picked.push(b);
-      }
-    }
-    if (picked.length < mountLimit) {
-      for (const b of ordered) {
-        if (picked.length >= mountLimit) break;
-        if (!picked.includes(b)) picked.push(b);
-      }
-    }
-    return picked;
-  })();
+  const visibleStart = alive.length === 0 ? 0 : (wave * mountLimit) % alive.length;
+  const visible = pickVisibleSet({
+    entries: alive,
+    start: visibleStart,
+    count: mountLimit,
+    lastMount: lastMountRef.current,
+    prevVisibleKeys: prevVisibleRef.current,
+    now: Date.now(),
+    cooldownActive,
+  });
 
   // Pinned balloon: while a dish's sign-up form is open, one of that
   // dish's balloons stays in the sky — the popped balloon comes back
@@ -311,6 +468,9 @@ export default function BalloonField({ dishes, onPop, pinnedDishId = null, formO
         pathSaltsRef.current.set(key, (pathSaltsRef.current.get(key) ?? 0) + 1);
       }
     }
+    // Cooldown clock: a serving that just entered the sky starts (or
+    // restarts) its dish's cooldown clock.
+    recordMounts(visible, prev, lastMountRef.current, Date.now());
     prevVisibleRef.current = now;
   });
 
@@ -380,9 +540,19 @@ export default function BalloonField({ dishes, onPop, pinnedDishId = null, formO
       const bEl = bulletRef.current;
       if (bEl && panelRef.current) {
         const br = bEl.getBoundingClientRect();
+        const panelRect = panelRef.current.getBoundingClientRect();
         const nodes = panelRef.current.querySelectorAll('[data-balloon]');
         for (const node of nodes) {
           const r = node.getBoundingClientRect();
+          if (r.width === 0 || r.height === 0) continue;
+          // A balloon only counts as hit while its centre is actually
+          // inside the field's visible bounds: one that has floated
+          // or drifted outside the panel — past any edge — cannot be
+          // shot, even if the bullet passes within the usual
+          // tolerance of its centre.
+          const cx = r.left + r.width / 2;
+          const cy = r.top + r.height / 2;
+          if (!balloonCentreInField(cx, cy, panelRect)) continue;
           if (br.left < r.right && br.right > r.left && br.top < r.bottom && br.bottom > r.top) {
             const dishId = Number(node.getAttribute('data-dish-id'));
             const key = node.getAttribute('data-balloon');
@@ -412,6 +582,12 @@ export default function BalloonField({ dishes, onPop, pinnedDishId = null, formO
     []
   );
 
+  // Dishes with no servings left, for the sold-out strip at the top of
+  // the field. It renders from the same live `dishes` prop the balloons
+  // do, so the 4-second menu refresh adds a dish here as soon as it
+  // sells out and removes it again if a serving is freed.
+  const soldOut = dishes.filter((d) => d.remaining <= 0);
+
   return (
     <div className="game">
       <p className="game-hint">
@@ -419,6 +595,23 @@ export default function BalloonField({ dishes, onPop, pinnedDishId = null, formO
         bullet pops the first balloon it hits and opens its sign-up form. Tapping a balloon
         doesn&rsquo;t pop it; only a cannon hit does.
       </p>
+
+      {/* Sold-out strip: dishes with no servings left, in a compact
+          strip at the very top of the field, above the balloon flight
+          area — clear of the balloon lanes, the cannon, its aim line
+          and the bullet path. It follows the live menu data: a dish
+          appears here as soon as it sells out and leaves again if a
+          serving is freed. Nothing renders when no dish is sold out. */}
+      {soldOut.length > 0 && (
+        <div aria-label="Sold out dishes" className="sold-out-strip">
+          {soldOut.map((dish) => (
+            <span key={dish.id} className="sold-out-pill">
+              <span className="sold-out-pill-name">{dish.name}</span>
+              <span className="sold-out-pill-tag">· Sold out</span>
+            </span>
+          ))}
+        </div>
+      )}
 
       <div className="sky" ref={panelRef}>
         {visible.map((b, i) => {
