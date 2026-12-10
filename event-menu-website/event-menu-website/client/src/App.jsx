@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { api } from './api';
+import { api, formatSignUpTime } from './api';
 import BalloonField from './components/BalloonField.jsx';
 import ReserveForm from './components/ReserveForm.jsx';
 import AdminPanel from './components/AdminPanel.jsx';
@@ -13,6 +13,20 @@ export default function App() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [selectedDish, setSelectedDish] = useState(null);
+  // The sign-up confirmation, shown right where the sign-up form just
+  // was (next to the balloons) — the guest fired the cannon and filled
+  // in the form down here, so this is where they're looking. It names
+  // the exact sign-up time the database recorded, matching the admin's
+  // sign-up sheet.
+  const [justReserved, setJustReserved] = useState(null);
+
+  // Fully clears an open sign-up: closes the form and unpins the
+  // dish's balloon. A completed sign-up goes through here so nothing
+  // about that dish's sign-up stays available afterwards — the next
+  // sign-up, for any dish, can only start with a fresh cannon shot.
+  const clearSignup = useCallback(() => {
+    setSelectedDish(null);
+  }, []);
 
   const loadPublic = useCallback(async (token) => {
     setLoading(true);
@@ -176,8 +190,19 @@ export default function App() {
 
           <BalloonField
             dishes={event.dishes}
-            onPop={(dish) => setSelectedDish(dish)}
+            onPop={(dish) => {
+              setJustReserved(null);
+              setSelectedDish(dish);
+            }}
             pinnedDishId={selectedDish ? selectedDish.id : null}
+            // While a sign-up form is open no shot can be fired, so no
+            // bullet can be in flight when a sign-up completes and
+            // land on another balloon afterwards: the standalone pops
+            // immediately on a cannon hit (there is no 380ms pop
+            // timer to cancel, as the app has), so this is the
+            // equivalent guard — a completed sign-up can never be
+            // followed by a form reopened by a pending shot.
+            formOpen={selectedDish != null}
           />
 
           {/* The list menu is rendered from the same live-refreshed
@@ -217,7 +242,7 @@ export default function App() {
                 Sorry — the last serving of <strong>{liveSelectedDish.name}</strong> was just
                 taken by another guest.
               </p>
-              <button type="button" className="primary" onClick={() => setSelectedDish(null)}>
+              <button type="button" className="primary" onClick={clearSignup}>
                 Pick another dish
               </button>
             </div>
@@ -229,17 +254,45 @@ export default function App() {
               dish={liveSelectedDish}
               dishes={event.dishes}
               servingsPerPerson={event.servings_per_person}
-              onClose={() => setSelectedDish(null)}
-              // The sign-up confirmation is shown by the form itself,
-              // right where the form was (next to the balloons) — it
-              // used to appear at the top of the page, where guests
-              // never saw it. Just re-read the event so the counts
-              // update at once; the 4-second poll would catch up
-              // anyway.
-              onBooked={() => {
-                loadPublic(event.share_token);
+              onDone={(dishName, signedUpAt) => {
+                // A finished sign-up (or a cancel) clears the dish's
+                // sign-up completely — form closed, balloon unpinned,
+                // no pending shot left to reopen it — so the next
+                // sign-up needs a fresh cannon shot.
+                clearSignup();
+                if (dishName) {
+                  setJustReserved({
+                    dishName,
+                    signedUpAt: signedUpAt ?? null,
+                  });
+                  // Silent re-read so the counts update at once; the
+                  // 4-second poll would catch up anyway.
+                  refreshPublic(event.share_token);
+                }
               }}
             />
+          )}
+
+          {justReserved && (
+            // The sign-up confirmation pops up right here, where the
+            // sign-up form just was — the guest fired the cannon and
+            // filled in the form down here, next to the balloons, so
+            // this is where they're looking. It used to appear at the
+            // very top of the page, where nobody saw it. It also names
+            // the exact sign-up time the database recorded, matching
+            // the admin's sign-up sheet.
+            <div role="status" className="reserve-form success">
+              <h3>
+                You&apos;re booked for <strong>{justReserved.dishName}</strong>
+                {justReserved.signedUpAt
+                  ? ` — signed up ${formatSignUpTime(justReserved.signedUpAt)}`
+                  : ''}{' '}
+                — see you there!
+              </h3>
+              <button type="button" onClick={() => setJustReserved(null)}>
+                Done
+              </button>
+            </div>
           )}
         </section>
       )}

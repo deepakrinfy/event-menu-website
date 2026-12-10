@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { api, dishColor, formatSignUpTime } from '../api';
+import { api, dishColor } from '../api';
 
 /**
  * Reservation form opened when the cannon pops a balloon.
@@ -7,18 +7,20 @@ import { api, dishColor, formatSignUpTime } from '../api';
  * servings left, then name + phone (required — it identifies the guest)
  * + email (optional) and a Confirm button. A guest may sign up for up
  * to the event's servings-per-person servings across all dishes.
+ *
+ * onDone(dishName, signedUpAt) is called when the form finishes: with
+ * the dish's name and the sign-up time the database recorded on a
+ * successful reservation, or with ('', null) on cancel. The parent
+ * clears the sign-up completely on either — form closed, balloon
+ * unpinned — so the next sign-up can only start with a fresh cannon
+ * shot, and it shows the confirmation where the form was.
  */
-export default function ReserveForm({ eventId, dish, dishes, servingsPerPerson, onClose, onBooked }) {
+export default function ReserveForm({ eventId, dish, dishes, servingsPerPerson, onDone }) {
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [phone, setPhone] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const [done, setDone] = useState(false);
-  // The sign-up time the database recorded for this reservation
-  // (reservations.created_at) — shown in the confirmation below, so
-  // the guest sees exactly when they signed up.
-  const [signedUpAt, setSignedUpAt] = useState(null);
 
   const limit = Math.max(1, Number(servingsPerPerson) || 1);
 
@@ -28,9 +30,9 @@ export default function ReserveForm({ eventId, dish, dishes, servingsPerPerson, 
     setBusy(true);
     try {
       const res = await api.reserve({ eventId, dishId: dish.id, name, email, phone });
-      if (res && res.reservation) setSignedUpAt(res.reservation.created_at || null);
-      setDone(true);
-      if (onBooked) onBooked();
+      const signedUpAt =
+        res && res.reservation ? res.reservation.created_at || null : null;
+      if (onDone) onDone(dish.name, signedUpAt);
     } catch (err) {
       setError(err.message);
     } finally {
@@ -39,29 +41,6 @@ export default function ReserveForm({ eventId, dish, dishes, servingsPerPerson, 
   }
 
   const color = dishColor(dishes, dish.id);
-
-  if (done) {
-    // The confirmation pops up right here, where the sign-up form
-    // just was — the guest fired the cannon and filled in the form
-    // down here, next to the balloons, so this is where they're
-    // looking. It names the exact sign-up time the database recorded,
-    // matching the admin's sign-up sheet.
-    return (
-      <div className="reserve-form success" role="status" id="reserve-form">
-        <h3>You&apos;re booked for {dish.name} — see you there!</h3>
-        <p>
-          We saved one serving of {dish.name} for {name} ({phone}
-          {email ? ` · ${email}` : ''}).
-        </p>
-        {signedUpAt && (
-          <p>Signed up {formatSignUpTime(signedUpAt)}.</p>
-        )}
-        <button type="button" onClick={onClose}>
-          Done
-        </button>
-      </div>
-    );
-  }
 
   return (
     <form className="reserve-form" id="reserve-form" onSubmit={submit}>
@@ -122,7 +101,7 @@ export default function ReserveForm({ eventId, dish, dishes, servingsPerPerson, 
         <button type="submit" disabled={busy}>
           {busy ? 'Reserving…' : 'Confirm reservation'}
         </button>
-        <button type="button" className="secondary" onClick={onClose}>
+        <button type="button" className="secondary" onClick={() => onDone && onDone('', null)}>
           Cancel
         </button>
       </div>

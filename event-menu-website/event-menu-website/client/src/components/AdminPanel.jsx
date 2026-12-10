@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { api, FLOAT_SPEEDS, formatSignUpTime } from '../api';
 
 /** Small "Copy link" button with a brief Copied confirmation. */
@@ -40,6 +40,24 @@ export default function AdminPanel({ onBack, onPreview }) {
   const [msg, setMsg] = useState('');
   const [pins, setPins] = useState({});
   const [openId, setOpenId] = useState(null);
+  // The "Dish saved" popup: set when an add/edit dish save succeeds,
+  // rendered as a floating popup at the bottom of the screen (see the
+  // end of this component) and dismissed automatically after a few
+  // seconds. Saving a dish used to close the form with no message at
+  // all, so the host couldn't tell whether the save had worked.
+  const [dishSaved, setDishSaved] = useState(null);
+  const dishSavedTimer = useRef(null);
+  const showDishSaved = (dishName) => {
+    if (dishSavedTimer.current != null) window.clearTimeout(dishSavedTimer.current);
+    setDishSaved({ name: dishName, key: Date.now() });
+    dishSavedTimer.current = window.setTimeout(() => setDishSaved(null), 5000);
+  };
+  useEffect(
+    () => () => {
+      if (dishSavedTimer.current != null) window.clearTimeout(dishSavedTimer.current);
+    },
+    []
+  );
 
   async function loadMyEvents(e) {
     setError('');
@@ -123,6 +141,7 @@ export default function AdminPanel({ onBack, onPreview }) {
                 onChanged={() => loadMyEvents(email)}
                 onMsg={setMsg}
                 onPreview={onPreview}
+                onDishSaved={showDishSaved}
               />
             ) : (
               <form
@@ -152,6 +171,28 @@ export default function AdminPanel({ onBack, onPreview }) {
           </li>
         ))}
       </ul>
+
+      {/* "Dish saved" popup: floats above the bottom of the screen
+          so the host sees it wherever they are on the page the
+          moment a dish save succeeds. It names the dish, stays for
+          a few seconds, and can be dismissed right away. */}
+      {dishSaved && (
+        <div key={dishSaved.key} className="dish-saved-toast">
+          <div role="status" className="toast-inner">
+            <span>
+              ✓ Dish saved — <strong>{dishSaved.name}</strong> is on the menu.
+            </span>
+            <button
+              type="button"
+              aria-label="Dismiss dish saved message"
+              className="toast-dismiss"
+              onClick={() => setDishSaved(null)}
+            >
+              ×
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
@@ -294,7 +335,7 @@ function CreateEventForm({ creatorEmail, onCreated }) {
 
 /* ------------------------------------------------------------------ */
 
-function ManageEvent({ eventId, pin, onClose, onChanged, onMsg, onPreview }) {
+function ManageEvent({ eventId, pin, onClose, onChanged, onMsg, onPreview, onDishSaved }) {
   const [event, setEvent] = useState(null);
   const [error, setError] = useState('');
   const [sheet, setSheet] = useState(null);
@@ -304,6 +345,17 @@ function ManageEvent({ eventId, pin, onClose, onChanged, onMsg, onPreview }) {
   const [newDish, setNewDish] = useState({ name: '', description: '', totalServings: '', floatSpeed: 'normal' });
   const [dishEdits, setDishEdits] = useState({});
   const [preassign, setPreassign] = useState({ dishId: '', name: '', email: '', phone: '' });
+  // Brief "Saved" confirmation after a float-speed change — without
+  // it the dropdown gave no sign at all that the new speed had been
+  // stored, so it looked as if nothing had happened.
+  const [speedSavedId, setSpeedSavedId] = useState(null);
+  const speedSavedTimer = useRef(null);
+  useEffect(
+    () => () => {
+      if (speedSavedTimer.current != null) window.clearTimeout(speedSavedTimer.current);
+    },
+    []
+  );
 
   async function refresh() {
     try {
@@ -533,6 +585,13 @@ function ManageEvent({ eventId, pin, onClose, onChanged, onMsg, onPreview }) {
                       onChange={async (e) => {
                         try {
                           await api.updateDish(d.id, pin, { floatSpeed: e.target.value });
+                          setSpeedSavedId(d.id);
+                          if (speedSavedTimer.current != null)
+                            window.clearTimeout(speedSavedTimer.current);
+                          speedSavedTimer.current = window.setTimeout(
+                            () => setSpeedSavedId(null),
+                            2500
+                          );
                           refresh();
                         } catch (err) {
                           setError(err.message);
@@ -547,6 +606,11 @@ function ManageEvent({ eventId, pin, onClose, onChanged, onMsg, onPreview }) {
                       ))}
                     </select>
                   </label>
+                  {speedSavedId === d.id && (
+                    <span role="status" className="saved-note">
+                      ✓ Saved
+                    </span>
+                  )}
                   <button
                     type="button"
                     onClick={async () => {
@@ -555,6 +619,7 @@ function ManageEvent({ eventId, pin, onClose, onChanged, onMsg, onPreview }) {
                           name: ed.name,
                           totalServings: Number(ed.totalServings),
                         });
+                        if (onDishSaved) onDishSaved(ed.name);
                         refresh();
                       } catch (err) {
                         setError(err.message);
@@ -588,12 +653,14 @@ function ManageEvent({ eventId, pin, onClose, onChanged, onMsg, onPreview }) {
           onSubmit={async (e) => {
             e.preventDefault();
             try {
+              const dishName = newDish.name;
               await api.addDish(eventId, pin, {
                 name: newDish.name,
                 description: newDish.description,
                 totalServings: Number(newDish.totalServings),
                 floatSpeed: newDish.floatSpeed,
               });
+              if (onDishSaved) onDishSaved(dishName);
               setNewDish({ name: '', description: '', totalServings: '', floatSpeed: 'normal' });
               refresh();
             } catch (err) {

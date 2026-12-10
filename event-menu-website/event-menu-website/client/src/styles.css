@@ -36,6 +36,24 @@ code { background: #eee; padding: 1px 5px; border-radius: 4px; overflow-wrap: an
 .badge.released { background: #e6f4ea; color: #146c2e; }
 .badge.locked { background: #fce8e6; color: #b3261e; }
 
+/* ---------- error boundary ---------- */
+/* If anything in the page throws while rendering, the boundary shows
+   this instead of a blank white page: a plain message and a way back. */
+.error-boundary { min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 16px; }
+.error-boundary-card { background: #fff; border: 1px solid #ddd; border-radius: 12px; padding: 20px; max-width: 420px; width: 100%; text-align: center; }
+.error-boundary-card h2 { margin-top: 0; }
+
+/* ---------- dish saved toast ---------- */
+/* "Dish saved" popup: floats above the bottom of the screen so the host
+   sees it wherever they are on the page the moment a dish save
+   succeeds. It names the dish, stays for a few seconds, and can be
+   dismissed right away. */
+.dish-saved-toast { position: fixed; left: 0; right: 0; bottom: 16px; z-index: 50; display: flex; justify-content: center; padding: 0 16px; pointer-events: none; }
+.dish-saved-toast .toast-inner { pointer-events: auto; display: flex; align-items: center; gap: 12px; background: #fff; border: 1px solid #1a73e8; border-radius: 12px; padding: 12px 16px; box-shadow: 0 8px 24px rgba(0,0,0,0.2); }
+.dish-saved-toast .toast-dismiss { border: none; background: none; padding: 4px; font-size: 18px; line-height: 1; }
+/* Brief "Saved" confirmation next to a dish's float-speed dropdown. */
+.saved-note { color: #146c2e; font-weight: 600; white-space: nowrap; }
+
 /* ---------- balloon game ---------- */
 .game { margin: 12px 0; }
 .game-hint { font-size: 15px; }

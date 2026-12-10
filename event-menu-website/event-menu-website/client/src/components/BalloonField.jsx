@@ -39,6 +39,12 @@ function rand01(seed) {
  * - Every balloon gets a fresh random path each time it completes a lap
  *   (flies off the top and starts again) and each time it rotates back
  *   into the sky, so the same dish never floats the same route twice.
+ *   Each re-deal remounts the balloon (its key carries the lap count
+ *   and return salt), so the rise restarts with the new path and a new
+ *   starting spot dealt across its lane — merely updating the running
+ *   animation's CSS variables would leave it tracing the route it
+ *   started with. A balloon mid-pop is exempt from the remount so the
+ *   pop is never cut short.
  * - Balloons never overlap: each visible balloon gets its own lane across
  *   the sky, its sideways drift and wander are capped to the slack inside
  *   that lane (lane width minus balloon width), and float start times are
@@ -56,7 +62,7 @@ function rand01(seed) {
  *   balloon the bullet touches pops. Firing the cannon is the ONLY way
  *   to pop a balloon — tapping a balloon does nothing.
  */
-export default function BalloonField({ dishes, onPop, pinnedDishId = null }) {
+export default function BalloonField({ dishes, onPop, pinnedDishId = null, formOpen = false }) {
   const panelRef = useRef(null);
   const bulletRef = useRef(null);
   const rafRef = useRef(null);
@@ -221,8 +227,18 @@ export default function BalloonField({ dishes, onPop, pinnedDishId = null }) {
   // path, so a dish never floats the same route twice in a row.
   // pathSaltsRef bumps each time a balloon leaves the sky, so when it
   // rotates back in later it starts on a different path from the one
-  // it had last time. lapTick only forces a re-render when a lap
-  // completes (the counts themselves live in the refs).
+  // it had last time. Both fold into the balloon's seed AND into its
+  // React key (see the render below), so completing a lap or rotating
+  // back in remounts the balloon and its rise animation restarts
+  // carrying the freshly dealt path. Restarting matters: updating the
+  // CSS variables on an already-running animation is not enough,
+  // because the browser resolves the drift baked into the rise
+  // keyframes from the values the animation started with — without
+  // the remount a balloon traces its first route every lap, which is
+  // exactly what happened to a lone balloon that never rotated out
+  // (it kept its original path forever). lapTick only forces a
+  // re-render when a lap completes (the counts themselves live in the
+  // refs).
   const lapsRef = useRef(new Map());
   const pathSaltsRef = useRef(new Map());
   const [, setLapTick] = useState(0);
@@ -338,6 +354,14 @@ export default function BalloonField({ dishes, onPop, pinnedDishId = null }) {
   }
 
   function fire() {
+    // No shot while a sign-up form is open: the standalone pops
+    // immediately on a cannon hit (there is no 380ms pop timer to
+    // cancel, as the app has), so the only way to keep a completed
+    // sign-up from being followed by a form reopened by a pending
+    // shot is to never let a shot be fired mid-form. The next
+    // sign-up can only begin with a fresh cannon shot once the form
+    // has closed.
+    if (formOpen) return;
     if (bulletFlying.current) return;
     setMiss('');
     setFlash(true);
@@ -428,8 +452,23 @@ export default function BalloonField({ dishes, onPop, pinnedDishId = null }) {
                 ? Math.round(64 + rand01(seed + 15) * 20)
                 : Math.round(84 + rand01(seed + 15) * 34);
           const halfPct = (size / 2 / skyWidth) * 100;
+          // The starting spot is re-dealt with the path: the balloon
+          // may start anywhere within the free slack of its lane
+          // (lane width minus the balloon's own width), not just at
+          // the lane centre — a balloon alone in the sky has the whole
+          // panel as its lane, so its route can start well away from
+          // the middle instead of rising up the same centre line every
+          // lap. (The app deals this slack from its fixed balloon
+          // width; here the rendered balloon is `size` wide, so the
+          // slack is measured from that.) The sideways drift below is
+          // capped by whatever slack this start offset leaves unused,
+          // so start offset + drift together can never carry the
+          // balloon into a neighbouring lane.
+          const laneSlackPx = Math.max(0, laneWidthPx - size);
+          const startJitterPx =
+            (rand01(seed + 1) - 0.5) * 2 * (laneSlackPx / 2) * 0.55;
           const lane = clamp(
-            laneCenter + (rand01(seed + 1) - 0.5) * 2,
+            laneCenter + (startJitterPx / skyWidth) * 100,
             halfPct,
             100 - halfPct
           );
@@ -447,12 +486,13 @@ export default function BalloonField({ dishes, onPop, pinnedDishId = null }) {
           const riseSeconds = riseMin + rand01(seed + 2) * (riseMax - riseMin);
           const duration = riseSeconds / 0.7;
           // Sideways drift capped to the slack inside this balloon's own
-          // lane (lane width minus balloon width): on a phone the lanes
-          // are ~100px wide, so the drift shrinks to a few pixels instead
-          // of pushing balloons into each other.
+          // lane (lane width minus balloon width) that its starting
+          // offset didn't already use: on a phone the lanes are ~100px
+          // wide, so the drift shrinks to a few pixels instead of
+          // pushing balloons into each other.
           const maxDriftPx = Math.max(
             2,
-            Math.min(22, (laneWidthPx - balloonWidth) / 2 - 2)
+            Math.min(22, laneSlackPx / 2 - 2 - Math.abs(startJitterPx))
           );
           let driftPx = (rand01(seed + 4) - 0.5) * 2 * maxDriftPx;
           if (lane < 22) driftPx = Math.abs(driftPx) * 0.6;
@@ -514,7 +554,17 @@ export default function BalloonField({ dishes, onPop, pinnedDishId = null }) {
           // data-balloon attribute) and opens the sign-up form.
           return (
             <div
-              key={entryKey}
+              // The lap count and path salt are part of the key: when
+              // either changes, the balloon remounts and its rise
+              // animation restarts from the bottom carrying the freshly
+              // dealt path. Merely updating the running animation's CSS
+              // variables is not enough — the browser resolves the
+              // drift baked into the rise keyframes from the values
+              // the animation started with — so without the remount a
+              // balloon traces its first route every lap, which is
+              // exactly what happened to a lone balloon that never
+              // rotated out (it kept its original path forever).
+              key={`${entryKey}:${lap}:${salt}`}
               role="img"
               className="balloon"
               data-balloon={entryKey}
@@ -523,6 +573,14 @@ export default function BalloonField({ dishes, onPop, pinnedDishId = null }) {
                 // Only the rise loop counts as a lap — the lateral loop
                 // runs on the same element and fires too.
                 if (e.animationName !== 'rise') return;
+                // A balloon mid-pop is about to open the sign-up form
+                // (its key is in the popped set and it is pinned to the
+                // sky while the form is open); let this lap pass
+                // without a remount so the pop is not cut short — the
+                // next lap re-deals its path. (The app exempts the
+                // balloon whose poppingKey matches; here the popped
+                // set is the equivalent marker.)
+                if (popped.has(entryKey)) return;
                 lapsRef.current.set(
                   entryKey,
                   (lapsRef.current.get(entryKey) ?? 0) + 1
@@ -617,7 +675,7 @@ export default function BalloonField({ dishes, onPop, pinnedDishId = null }) {
         <button type="button" onClick={() => setCannonX((x) => clampX(x + 5))} aria-label="Move cannon right">
           ▶
         </button>
-        <button type="button" className="fire-btn" onClick={fire} disabled={!!bullet}>
+        <button type="button" className="fire-btn" onClick={fire} disabled={formOpen || !!bullet}>
           Fire!
         </button>
       </div>

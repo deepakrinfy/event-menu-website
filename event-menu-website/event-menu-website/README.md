@@ -33,7 +33,8 @@ in bold directly below the logo in the page header on every view.
 - **Float speed** — every dish has a float speed (Normal, Fast, or Very
   fast) that sets how quickly its balloons rise. The admin picks it when
   adding a dish and can change it instantly from the "Float speed"
-  dropdown on any dish in the admin dish list. Copying a menu keeps each
+  dropdown on any dish in the admin dish list — the dropdown shows a
+  brief "Saved" confirmation after a change. Copying a menu keeps each
   dish's speed.
 - **Guest links stay private until release** — opening a link before release
   shows only a "not yet released" notice. No event name, no menu, nothing.
@@ -44,7 +45,12 @@ in bold directly below the logo in the page header on every view.
   harder to shoot) — set by the admin per dish. The sideways zigzag keeps pace with the speed too, and slow-rising balloons also sweep
   wide from side to side as they climb (fast balloons barely do). Every
   balloon gets a fresh random path each lap and each time it rotates back
-  in, so the same dish never floats the same route twice. Nothing pauses
+  in, so the same dish never floats the same route twice. Each re-deal
+  remounts the balloon so its rise restarts with the new path and a new
+  starting spot dealt across its whole lane (a lone balloon can start
+  well away from the middle); the drift cap accounts for the start
+  offset, so a balloon still never crosses into a neighbour's lane.
+  Nothing pauses
   a balloon — touching or hovering one never freezes it. Balloons spread
   out in separate lanes across the sky, start at staggered heights, and
   their sideways drift and wander are capped to the slack inside each
@@ -63,7 +69,10 @@ in bold directly below the logo in the page header on every view.
   servings first can't put a blank entry in the queue (which used to
   crash the whole guest view to a blank page). While a dish's sign-up form is
   open, one of that dish's balloons stays pinned in the sky, so the dish
-  never disappears from view mid-sign-up. The guest view re-reads the
+  never disappears from view mid-sign-up. When a sign-up is completed
+  (or cancelled), the form closes and the dish's balloon is unpinned, so
+  the next sign-up can only start with a fresh cannon shot — the cannon
+  can't fire while a form is open. The guest view re-reads the
   menu from the database every 4 seconds, so when another guest takes a
   dish's last serving its balloons disappear from every open screen
   within seconds; if that happens while its sign-up form is open, the
@@ -97,7 +106,9 @@ in bold directly below the logo in the page header on every view.
   record.
 - **Admin** — enter your creator email to see **only the events you
   created**. Unlock an event with its own PIN to edit it, add/edit/delete
-  dishes (including each dish's float speed — Normal, Fast, or Very fast),
+  dishes (including each dish's float speed — Normal, Fast, or Very fast;
+  saving a dish pops up a "Dish saved — <dish name> is on the menu"
+  message at the bottom of the screen, so you can see the save worked),
   release or lock it, view the sign-up sheet grouped by dish,
   download the sign-up sheet as a **PDF**, and **clear a sign-up** (which
   frees that serving back onto the menu). You can also **preassign a dish**
@@ -120,6 +131,9 @@ in bold directly below the logo in the page header on every view.
   sign up only by popping a balloon or firing the cannon. It reads the same
   live-refreshed menu as the balloons, so a dish flips to "Sold out" here
   at the same moment its balloons disappear.
+- **If something goes wrong** — if the page ever hits an error while
+  loading, it shows a "Something went wrong" message with a Reload button
+  instead of a blank white page.
 
 ## Technology stack
 
@@ -158,7 +172,8 @@ event-menu-website/
         └── components/
             ├── BalloonField.jsx   # balloons + cannon game
             ├── ReserveForm.jsx    # dish banner + email/phone form
-            └── AdminPanel.jsx     # admin: events, dishes, sheet, PDF
+            ├── AdminPanel.jsx     # admin: events, dishes, sheet, PDF
+            └── ErrorBoundary.jsx  # "Something went wrong" fallback instead of a blank page
 ```
 
 ## Prerequisites

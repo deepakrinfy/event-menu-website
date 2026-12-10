@@ -17,6 +17,10 @@
  *    fast as before, very fast ~7x normal
  *  - built client bundle contains the new feature
  *  - a reservation still works (one-serving-per-person sanity check)
+ *  - a float-speed change shows a brief "Saved" confirmation next to
+ *    the dropdown, and saving a dish (add or edit) pops up a "Dish
+ *    saved — <name> is on the menu" message at the bottom of the
+ *    screen that auto-dismisses after a few seconds
  *  - database servings-cap trigger: API sold-out on the last serving for
  *    both guest reserve and admin preassign, and a direct SQL insert
  *    bypassing all app code is aborted by the trigger itself
@@ -429,6 +433,15 @@ async function timingAndBundleChecks() {
 
   const adminSrc = fs.readFileSync(path.join(ROOT, 'client', 'src', 'components', 'AdminPanel.jsx'), 'utf8');
   check('admin dish list still has the float-speed control', adminSrc.includes('Float speed') && adminSrc.includes('FLOAT_SPEEDS'));
+  // A float-speed change shows a brief "Saved" confirmation next to
+  // the dropdown — without it the control gave no sign the new speed
+  // had been stored.
+  check('float-speed change shows a Saved confirmation', adminSrc.includes('✓ Saved') && adminSrc.includes('speedSavedId') && adminSrc.includes('2500'));
+  // Saving a dish (add or edit) pops up a "Dish saved" confirmation
+  // at the bottom of the screen — saving used to close silently.
+  check('dish save pops up a Dish saved confirmation', adminSrc.includes('Dish saved —') && adminSrc.includes('is on the menu') && adminSrc.includes('dish-saved-toast'));
+  check('dish-saved popup auto-dismisses after a few seconds', adminSrc.includes('setTimeout(() => setDishSaved(null), 5000)'));
+  check('dish-saved popup can be dismissed', adminSrc.includes('Dismiss dish saved message'));
 
   const indexHtml = fs.readFileSync(path.join(ROOT, 'client', 'index.html'), 'utf8');
   check('page title uses the Malayalam motto', indexHtml.includes('വെയ്ക്കെടാ വെടി'));

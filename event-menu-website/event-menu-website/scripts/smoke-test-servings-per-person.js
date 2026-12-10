@@ -35,6 +35,14 @@
  *    (JSON + PDF) lists it per reservation; the guest confirmation
  *    shows it, in place where the sign-up form was — the old
  *    top-of-page notice is gone
+ *  - a completed sign-up fully clears that dish's sign-up (form
+ *    closed, balloon unpinned, no pending pop) so the next sign-up
+ *    needs a fresh cannon shot; the cannon cannot fire while a form
+ *    is open; the confirmation is shown by the parent where the
+ *    form was
+ *  - error boundary: the whole app is wrapped, so a render crash
+ *    shows a "Something went wrong" message with a Reload button
+ *    instead of a blank page
  *  - sign-up sheet PDF lists phone before email and states the
  *    servings-per-person limit
  *  - phone normalization: +1 (412) 555-0134 == 412-555-0134
@@ -570,7 +578,9 @@ async function unitAndBundleChecks() {
   check('guest form labels phone required', reserveSrc.includes('Phone (required'));
   check('guest form no longer requires email', !/type="email"\s*\n\s*required/.test(reserveSrc));
   check('guest form states the per-person limit', reserveSrc.includes('servings per person at this event'));
-  check('guest confirmation shows the recorded sign-up time', reserveSrc.includes('Signed up {formatSignUpTime(signedUpAt)}') && reserveSrc.includes('res.reservation.created_at'));
+  check('guest form passes the recorded sign-up time up on success', reserveSrc.includes('res.reservation.created_at') && reserveSrc.includes('onDone(dish.name, signedUpAt)'));
+  check('guest form reports a cancel as an empty completion', reserveSrc.includes("onDone('', null)"));
+  check('guest form keeps no lingering done state', !reserveSrc.includes('setDone') && !reserveSrc.includes('[done,'));
 
   const apiSrc = fs.readFileSync(path.join(ROOT, 'client', 'src', 'api.js'), 'utf8');
   check('api exports formatSignUpTime', apiSrc.includes('export function formatSignUpTime'));
@@ -600,6 +610,19 @@ async function unitAndBundleChecks() {
   check('sign-up form receives the live dish, not the snapshot', appSrc.includes('dish={liveSelectedDish}'));
   check('guest list menu flips a dish to "Sold out"', appSrc.includes('Sold out') && appSrc.includes('sold-out'));
   check('no top-of-page sign-up notice remains', !appSrc.includes('setNotice'));
+  // A completed sign-up fully clears that dish's sign-up — form
+  // closed, balloon unpinned — so the next sign-up can only begin
+  // with a fresh cannon shot.
+  check('completed sign-up fully clears the form and selection', appSrc.includes('const clearSignup') && appSrc.includes('setSelectedDish(null)') && appSrc.includes('clearSignup();'));
+  check('sign-up completion reports dish and recorded time to the parent', appSrc.includes('onDone={(dishName, signedUpAt) =>'));
+  check('confirmation renders where the form was, with the recorded time', appSrc.includes('You&apos;re booked for') && appSrc.includes('formatSignUpTime(justReserved.signedUpAt)'));
+  check('new pop clears the previous confirmation', appSrc.includes('setJustReserved(null)'));
+  check('cannon cannot fire while a form is open', appSrc.includes('formOpen={selectedDish != null}'));
+
+  const mainSrc = fs.readFileSync(path.join(ROOT, 'client', 'src', 'main.jsx'), 'utf8');
+  const boundarySrc = fs.readFileSync(path.join(ROOT, 'client', 'src', 'components', 'ErrorBoundary.jsx'), 'utf8');
+  check('error boundary wraps the whole app', mainSrc.includes('ErrorBoundary') && mainSrc.includes('<App />'));
+  check('error boundary shows a message with a reload button', boundarySrc.includes('Something went wrong') && boundarySrc.includes('window.location.reload()') && boundarySrc.includes('Reload the page'));
 
   const distDir = path.join(ROOT, 'client', 'dist', 'assets');
   const jsFiles = fs.existsSync(distDir) ? fs.readdirSync(distDir).filter((f) => f.endsWith('.js')) : [];
@@ -611,6 +634,9 @@ async function unitAndBundleChecks() {
   check('built bundle contains the sold-out notice', bundle.includes('was just taken by another guest'));
   check('built bundle contains "Signed up"', bundle.includes('Signed up'));
   check('built bundle contains "Sold out"', bundle.includes('Sold out'));
+  check('built bundle contains the error-boundary message', bundle.includes('Something went wrong'));
+  check('built bundle contains the dish-saved popup', bundle.includes('Dish saved'));
+  check('built bundle contains the moved sign-up confirmation', bundle.includes('You') && bundle.includes('booked for'));
 }
 
 (async () => {

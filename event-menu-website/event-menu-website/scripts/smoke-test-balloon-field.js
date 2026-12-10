@@ -23,6 +23,9 @@
  *    targets (never <button>), with no tap/click-to-pop handler — the
  *    only popBalloon call site is the cannon's hit test in fire() — and
  *    the hint says tapping a balloon doesn't pop it
+ *  - the cannon cannot fire while a sign-up form is open (the Fire
+ *    button renders disabled and fire() returns early), so no shot
+ *    can be in flight when a sign-up completes
  *  - no pausing: no animation-play-state: paused rule anywhere, and no
  *    copy claims hovering/touching pauses a balloon
  *  - lateral sweep: balloons carry --lateral-x/--lateral-duration/
@@ -99,8 +102,8 @@ function styleVar(style, name) {
     `import React from 'react';
 import { renderToString } from 'react-dom/server';
 import BalloonField from ${JSON.stringify(path.join(ROOT, 'client', 'src', 'components', 'BalloonField.jsx'))};
-export function renderField(dishes, pinnedDishId) {
-  return renderToString(React.createElement(BalloonField, { dishes, onPop: () => {}, pinnedDishId }));
+export function renderField(dishes, pinnedDishId, formOpen) {
+  return renderToString(React.createElement(BalloonField, { dishes, onPop: () => {}, pinnedDishId, formOpen }));
 }
 `
   );
@@ -250,6 +253,142 @@ export function renderField(dishes, pinnedDishId) {
     check('seed folds in the return salt', fieldSrc.includes('salt * 31337'));
     check('salt bumps when a balloon leaves the sky', fieldSrc.includes('pathSaltsRef.current.set'));
 
+    // Per-lap re-deal (Dec 9, Dish 5 repeating its route): merely
+    // updating the running animation's CSS variables left a balloon
+    // tracing its first route every lap — worst for a lone balloon
+    // that never rotates out, which was also pinned to the panel's
+    // centre line by a start spot dealt only ±1% around the lane
+    // centre. Every lap and every return now remounts the balloon
+    // (its key carries the lap count and return salt) so the rise
+    // restarts with a freshly dealt path, the start is re-dealt
+    // across the lane's whole slack, and the drift cap accounts for
+    // the start offset.
+    check(
+      'balloon key carries lap and return salt (remount per lap)',
+      fieldSrc.includes('key={`${entryKey}:${lap}:${salt}`}')
+    );
+    check(
+      'cannon hit test still reads the plain entry key',
+      fieldSrc.includes('data-balloon={entryKey}')
+    );
+    check(
+      'start spot is re-dealt across the lane slack',
+      fieldSrc.includes('const startJitterPx =') &&
+        fieldSrc.includes('(laneSlackPx / 2) * 0.55')
+    );
+    check(
+      'drift cap subtracts the start offset',
+      fieldSrc.includes('laneSlackPx / 2 - 2 - Math.abs(startJitterPx)')
+    );
+    check(
+      'mid-pop balloon is exempt from the lap remount',
+      /if \(popped\.has\(entryKey\)\) return;/.test(fieldSrc)
+    );
+
+    // Deterministic replay of the seed math: a lone very-fast dish
+    // (Dish 5, 1 serving — the reported case) on a 390px phone
+    // panel, laps 0–9. Replicates the component's rand01 + lane math
+    // exactly; the source checks above pin those formulas in place.
+    const replayRand01 = (seed) => {
+      const x = Math.sin(seed * 127.1 + 311.7) * 43758.5453;
+      return x - Math.floor(x);
+    };
+    const replayPath = (dishId, index, slot, lap, salt, skyWidth, laneCount, speed) => {
+      const seed = dishId * 1009 + index * 917 + slot * 131 + lap * 7919 + salt * 31337;
+      const laneWidthPx = skyWidth / laneCount;
+      const laneCentre = ((slot + 0.5) / laneCount) * 100;
+      const size = Math.round(64 + replayRand01(seed + 15) * 20); // phone, >= 380px
+      const halfPct = (size / 2 / skyWidth) * 100;
+      const laneSlackPx = Math.max(0, laneWidthPx - size);
+      const startJitterPx = (replayRand01(seed + 1) - 0.5) * 2 * (laneSlackPx / 2) * 0.55;
+      const lane = Math.min(100 - halfPct, Math.max(halfPct, laneCentre + (startJitterPx / skyWidth) * 100));
+      const maxDriftPx = Math.max(2, Math.min(22, laneSlackPx / 2 - 2 - Math.abs(startJitterPx)));
+      const driftPx = (replayRand01(seed + 4) - 0.5) * 2 * maxDriftPx;
+      const riseSeconds = 1.7 + replayRand01(seed + 2) * 1.2; // very_fast
+      const maxWander = Math.max(2, Math.min(10, maxDriftPx));
+      const zig = 2 + replayRand01(seed + 5) * maxWander;
+      const sway = 0.45 + replayRand01(seed + 6) * 0.4; // very_fast wander pace
+      return { size, laneSlackPx, startJitterPx, lane, maxDriftPx, driftPx, riseSeconds, zig, sway };
+    };
+    const phoneSky = 358; // 390px viewport, panel fallback width
+    const loneLaps = Array.from({ length: 10 }, (_, lap) =>
+      replayPath(5, 0, 0, lap, 0, phoneSky, 1, 'very_fast')
+    );
+    const loneStarts = loneLaps.map((p) => p.lane);
+    const loneSpread = Math.max(...loneStarts) - Math.min(...loneStarts);
+    check(
+      'lone very-fast dish deals a different start each lap (wide spread)',
+      loneSpread > 15,
+      `starts ${loneStarts.map((s) => s.toFixed(1)).join(', ')} (spread ${loneSpread.toFixed(1)}pp)`
+    );
+    check(
+      'starts are distinct lap to lap (no repeated route)',
+      new Set(loneStarts.map((s) => s.toFixed(1))).size >= 8,
+      `${new Set(loneStarts.map((s) => s.toFixed(1))).size} distinct starts in 10 laps`
+    );
+    // The old ±1% centre jitter would have held every lap within a
+    // 2pp band — the replay must discriminate the fix from it.
+    const oldStarts = loneLaps.map((_, lap) => {
+      const seed = 5 * 1009 + 0 * 917 + 0 * 131 + lap * 7919 + 0 * 31337;
+      return 50 + (replayRand01(seed + 1) - 0.5) * 2;
+    });
+    const oldSpread = Math.max(...oldStarts) - Math.min(...oldStarts);
+    check(
+      'old centre jitter would have given a <= 2pp spread (check discriminates)',
+      oldSpread <= 2.01,
+      `old spread ${oldSpread.toFixed(2)}pp vs new ${loneSpread.toFixed(1)}pp`
+    );
+    const distinct = (vals) => new Set(vals.map((v) => v.toFixed(3))).size;
+    check(
+      'rise time differs across laps',
+      distinct(loneLaps.map((p) => p.riseSeconds)) >= 5,
+      `${distinct(loneLaps.map((p) => p.riseSeconds))} distinct rise times`
+    );
+    check(
+      'drift differs across laps',
+      distinct(loneLaps.map((p) => p.driftPx)) >= 5,
+      `${distinct(loneLaps.map((p) => p.driftPx))} distinct drifts`
+    );
+    check(
+      'wander differs across laps',
+      distinct(loneLaps.map((p) => p.zig)) >= 5,
+      `${distinct(loneLaps.map((p) => p.zig))} distinct wanders`
+    );
+    check(
+      'start offset + drift cap never exceeds the lane slack',
+      loneLaps.every(
+        (p) =>
+          p.maxDriftPx === 2 ||
+          Math.abs(p.startJitterPx) + p.maxDriftPx <= p.laneSlackPx / 2 - 2 + 1e-9
+      ),
+      `worst ${Math.max(...loneLaps.map((p) => Math.abs(p.startJitterPx) + p.maxDriftPx)).toFixed(1)}px vs slack/2 - 2`
+    );
+    check(
+      'every start stays inside the panel',
+      loneLaps.every((p) => p.lane >= (p.size / 2 / phoneSky) * 100 && p.lane <= 100 - (p.size / 2 / phoneSky) * 100)
+    );
+
+    // Lane separation on a 4-balloon phone menu: each balloon's start
+    // must stay inside its own lane, so starts never cross into a
+    // neighbour's lane even though each lap re-deals them.
+    const fourMenu = [
+      { id: 1, speed: 'normal' },
+      { id: 2, speed: 'fast' },
+      { id: 3, speed: 'very_fast' },
+      { id: 4, speed: 'normal' },
+    ];
+    const fourStarts = fourMenu.map((d, slot) => replayPath(d.id, 0, slot, 0, 0, phoneSky, 4, d.speed).lane);
+    check(
+      'each start stays inside its own lane',
+      fourStarts.every((lane, slot) => lane > slot * 25 && lane < (slot + 1) * 25),
+      `starts ${fourStarts.map((s) => s.toFixed(1)).join(', ')}`
+    );
+    check(
+      'starts follow lane order (no crossing)',
+      fourStarts.every((lane, i) => i === 0 || lane > fourStarts[i - 1]),
+      `starts ${fourStarts.map((s) => s.toFixed(1)).join(', ')}`
+    );
+
     // Speed weighting: 6 normal + 6 fast dishes, 1 serving each — the
     // desktop visible set must be 5 normal + 2 fast (about one slot
     // in three for the fast dishes), not an even split.
@@ -382,6 +521,27 @@ export function renderField(dishes, pinnedDishId) {
         'wave note present: ' + vfHtml.includes('19 servings up for grabs')
       );
     }
+
+    // While a sign-up form is open no shot can be fired, so no bullet
+    // can be in flight when a sign-up completes and land on another
+    // balloon afterwards: the standalone pops immediately on a cannon
+    // hit (there is no 380ms pop timer to cancel, as the app has), so
+    // this is the equivalent guard.
+    const formOpenHtml = renderField(dishes, null, true);
+    const formClosedHtml = renderField(dishes, null, false);
+    check(
+      'Fire button is disabled while a sign-up form is open',
+      /class="fire-btn"[^>]*disabled/.test(formOpenHtml),
+      'fire button must carry disabled while a form is open'
+    );
+    check(
+      'Fire button is enabled once the form closes',
+      formClosedHtml.includes('fire-btn') && !/class="fire-btn"[^>]*disabled/.test(formClosedHtml)
+    );
+    check(
+      'fire() refuses to shoot while a form is open',
+      fieldSrc.includes('if (formOpen) return;')
+    );
 
     // The guard itself, in source: every merge push checks the entry
     // before dealing it into the queue.
