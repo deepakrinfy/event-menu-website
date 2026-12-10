@@ -143,6 +143,193 @@ export function balloonCentreInField(cx, cy, panelRect) {
   );
 }
 
+// The balloon queue: one entry per remaining serving, spread
+// round-robin across dishes and merged so fast dishes take ~1 slot
+// in 3 and very-fast dishes ~1 slot in 9 while slower tiers remain.
+// `rng` is injectable so tests can drive the shuffle deterministically.
+export function buildBalloonQueue(dishes, rng = Math.random) {
+  const spread = (list) => {
+    const buckets = list
+      .filter((d) => d.remaining > 0)
+      .map((dish) => {
+        const entries = [];
+        for (let i = 0; i < dish.remaining; i++) {
+          entries.push({ key: `${dish.id}-${i}`, dish, index: i });
+        }
+        return entries;
+      });
+    // Fisher–Yates shuffle of the dish order.
+    for (let i = buckets.length - 1; i > 0; i--) {
+      const j = Math.floor(rng() * (i + 1));
+      [buckets[i], buckets[j]] = [buckets[j], buckets[i]];
+    }
+    const queue = [];
+    const maxLen = buckets.reduce((m, b) => Math.max(m, b.length), 0);
+    for (let r = 0; r < maxLen; r++) {
+      for (let k = 0; k < buckets.length; k++) {
+        const entry = buckets[(r + k) % buckets.length][r];
+        if (entry) queue.push(entry);
+      }
+    }
+    return queue;
+  };
+  const speedOf = (d) => d.float_speed ?? 'normal';
+  const normalEntries = spread(dishes.filter((d) => speedOf(d) === 'normal'));
+  const fastEntries = spread(dishes.filter((d) => speedOf(d) === 'fast'));
+  const veryFastEntries = spread(dishes.filter((d) => speedOf(d) === 'very_fast'));
+  const mergeSparing = (main, sparse, per) => {
+    if (main.length === 0 || sparse.length === 0) {
+      return [...main, ...sparse];
+    }
+    const out = [];
+    let mi = 0;
+    let si = 0;
+    while (mi < main.length || si < sparse.length) {
+      for (let k = 0; k < per && mi < main.length; k++) {
+        const item = main[mi++];
+        if (item) out.push(item);
+      }
+      if (mi >= main.length) {
+        // Main entries dealt out — the rest of the queue is the
+        // sparse tier at full density.
+        while (si < sparse.length) {
+          const item = sparse[si++];
+          if (item) out.push(item);
+        }
+        break;
+      }
+      // The sparse tier can run out first (fewer fast servings than
+      // the deal needs): never push past its end, or an undefined
+      // entry lands in the queue and the whole guest view crashes to
+      // a blank page when the queue is read.
+      const item = sparse[si++];
+      if (item) out.push(item);
+    }
+    return out;
+  };
+  return mergeSparing(
+    mergeSparing(normalEntries, fastEntries, 2),
+    veryFastEntries,
+    8,
+  );
+}
+
+// A balloon's path (the line it flies) is the dealt parameter set
+// that fixes its trajectory. The lane slot dominates what the eye
+// reads as "the line": the start x is the lane centre ± ~1pt of
+// seed-dealt jitter, and the drift, wander and lateral sweep are all
+// capped to a few px inside the lane, so two laps in the same slot
+// trace the same line even though the seed re-deals the continuous
+// parameters every lap. The slot is therefore the path identity the
+// no-repeat rule tracks; the seed-derived parameters already vary
+// per lap via the lap count and return salt folded into the seed.
+export function pathSeedFor({ dishId, index, slot, lap, salt }) {
+  return dishId * 1009 + index * 917 + slot * 131 + lap * 7919 + salt * 31337;
+}
+
+// Start position for a balloon in `slot` of `slotCount` lanes:
+// the lane centre plus the seed-dealt jitter inside the lane's free
+// slack. `size` is the balloon's rendered width in px (viewport
+// dependent, computed by the caller from the seed). Returns
+// { lane, halfPct, laneSlackPx, laneWidthPx, laneWidthPct,
+//   startJitterPx } with `lane` the start x in percent.
+export function laneStartFor({ seed, slot, slotCount, skyWidth, size }) {
+  const laneWidthPct = 100 / slotCount;
+  const laneCenter = ((slot + 0.5) * 100) / slotCount;
+  const laneWidthPx = skyWidth / slotCount;
+  const halfPct = (size / 2 / skyWidth) * 100;
+  const laneSlackPx = Math.max(0, laneWidthPx - size);
+  const startJitterPx =
+    (rand01(seed + 1) - 0.5) * 2 * (laneSlackPx / 2) * 0.55;
+  const lane = clamp(
+    laneCenter + (startJitterPx / skyWidth) * 100,
+    halfPct,
+    100 - halfPct
+  );
+  return { lane, halfPct, laneSlackPx, laneWidthPx, laneWidthPct, startJitterPx };
+}
+
+// No-immediate-repeat path rule, lap handler: a balloon that
+// completes a lap moves into a lane no balloon is currently flying.
+// There is always at least one free lane, because the sky deals one
+// more lane than there are balloons (slotCount = visible + 1), so
+// the move never needs a partner to vacate a lane first and no two
+// balloons ever share a lane — the moving balloon is the only one
+// that remounts, and every other balloon keeps flying the lane it
+// is already in, so nothing teleports mid-flight. A lane is
+// "released" for a dish when another dish has flown it since this
+// dish last did — tracked by `pathLastDish` (lane -> dish that last
+// flew it): a lane whose last dish is not this dish is released
+// (either another dish flew it since, or this dish never flew it).
+// The move prefers a released lane; if the only free lane is one
+// this dish itself last flew, it takes that lane anyway, so the sky
+// never stalls and successive laps still fly different lines (the
+// free lane is never the lane the balloon is flying now). Returns
+// { slot } for the move, or null when no lane is free at all (only
+// possible if slotCount <= visible count): the balloon keeps its
+// slot so the sky never stalls.
+export function dealSlotForLap({ dishId, visible, slotByKey, pathLastDish, slotCount, rng = Math.random }) {
+  const occupied = new Set();
+  for (const entry of visible) {
+    const s = slotByKey.get(entry.key);
+    if (s !== undefined) occupied.add(s);
+  }
+  const free = [];
+  for (let s = 0; s < slotCount; s++) {
+    if (!occupied.has(s)) free.push(s);
+  }
+  if (free.length === 0) return null;
+  // Prefer a released lane; fall back to any free lane so the sky
+  // never stalls.
+  const released = free.filter((s) => pathLastDish.get(s) !== dishId);
+  const pool = released.length > 0 ? released : free;
+  return { slot: pool[Math.floor(rng() * pool.length)] };
+}
+
+// Deal lane slots for the current visible set. Reuses a stored slot
+// where it is still in range and unique; deals a free slot to the
+// rest, preferring a slot other than the dish's last path (unless
+// that path has been released by another dish flying it since);
+// falls back to the entry's array index when no free slot exists.
+// One slot is always left free (slotCount defaults to one more lane
+// than balloons), so a balloon finishing a lap has an empty lane to
+// move into. Mutates slotByKey and records each deal in
+// lastPathByDish / pathLastDish. Returns slotByKey. `rng` is
+// injectable for tests.
+export function assignSlotsForVisible(visible, slotByKey, lastPathByDish, pathLastDish, rng = Math.random, slotCount = visible.length + 1) {
+  const n = visible.length;
+  const total = Math.max(slotCount, n);
+  const used = new Map(); // slot -> entryKey (first holder wins)
+  const need = [];
+  visible.forEach((entry, i) => {
+    const stored = slotByKey.get(entry.key);
+    if (stored !== undefined && stored >= 0 && stored < total && !used.has(stored)) {
+      used.set(stored, entry.key);
+    } else {
+      need.push({ entry, i });
+    }
+  });
+  for (const { entry, i } of need) {
+    const free = [];
+    for (let s = 0; s < total; s++) if (!used.has(s)) free.push(s);
+    let slot;
+    if (free.length === 0) {
+      slot = i; // no free slot: fall back to the array index (never stall)
+    } else {
+      const lastSlot = lastPathByDish.get(entry.dish.id);
+      const released = lastSlot === undefined || pathLastDish.get(lastSlot) !== entry.dish.id;
+      const allowed = free.filter((s) => released || s !== lastSlot);
+      const pool = allowed.length > 0 ? allowed : free;
+      slot = pool[Math.floor(rng() * pool.length)];
+    }
+    slotByKey.set(entry.key, slot);
+    used.set(slot, entry.key);
+    lastPathByDish.set(entry.dish.id, slot);
+    pathLastDish.set(slot, entry.dish.id);
+  }
+  return slotByKey;
+}
+
 function clamp(v, min, max) {
   return Math.min(max, Math.max(min, v));
 }
@@ -179,18 +366,31 @@ function rand01(seed) {
  * - Every balloon gets a fresh random path each time it completes a lap
  *   (flies off the top and starts again) and each time it rotates back
  *   into the sky, so the same dish never floats the same route twice.
- *   Each re-deal remounts the balloon (its key carries the lap count
- *   and return salt), so the rise restarts with the new path and a new
- *   starting spot dealt across its lane — merely updating the running
- *   animation's CSS variables would leave it tracing the route it
- *   started with. A balloon mid-pop is exempt from the remount so the
- *   pop is never cut short.
+ *   A balloon's path (line) is its lane slot: the start x is the
+ *   lane centre plus a small seed-dealt jitter, and the drift, wander
+ *   and lateral sweep are all capped inside the lane — so two laps in
+ *   the same slot trace the same line even though the continuous
+ *   parameters re-deal every lap. The sky deals one more lane than
+ *   there are balloons, so one lane always stands empty; a balloon
+ *   finishing a lap moves into that empty lane (never the lane it
+ *   just flew), and the lane it vacates becomes the empty one. A
+ *   dish never flies the same line twice in a row: a lane is only
+ *   re-dealt to a dish once another dish has flown it since (its
+ *   last-used path is tracked and excluded until released), with a
+ *   fallback to any free lane so the sky never stalls. Each re-deal
+ *   remounts the balloon (its key carries the lap count and return
+ *   salt), so the rise restarts with the new path and a new starting
+ *   spot a whole lane away — merely updating the running animation's
+ *   CSS variables would leave it tracing the route it started with.
+ *   A balloon mid-pop is exempt from the remount so the pop is never
+ *   cut short.
  * - Balloons never overlap: each visible balloon gets its own lane across
- *   the sky, its sideways drift and wander are capped to the slack inside
- *   that lane (lane width minus balloon width), and float start times are
- *   staggered evenly across the visible set with only a small random
- *   jitter, so starts can't bunch together. On narrow screens fewer
- *   balloons show at once — 3 on phones, 4 on small tablets, 6 on wider
+ *   the sky (with one spare lane left empty, as above), its sideways
+ *   drift and wander are capped to the slack inside that lane (lane
+ *   width minus balloon width), and float start times are staggered
+ *   evenly across the visible set with only a small random jitter, so
+ *   starts can't bunch together. On narrow screens fewer balloons
+ *   show at once — 3 on phones, 4 on small tablets, 6 on wider
  *   screens — plus a spare balloon whenever it fits, so at least 3
  *   balloons are on screen at any moment; balloons are slightly smaller
  *   on phones, and shrink to 64px on very narrow phones so the spare
@@ -289,93 +489,11 @@ export default function BalloonField({ dishes, onPop, pinnedDishId = null, formO
   // return to the sky can re-deal them). Servings are spread round-robin
   // across dishes, so servings of one dish spread through the queue.
   const signature = dishes.map((d) => `${d.id}:${d.remaining}`).join('|');
-  const balloons = useMemo(() => {
-    // One entry per remaining serving for a set of dishes, grouped by
-    // dish first, then interleaved round-robin in a shuffled dish order
-    // so the servings of one dish are spread through the whole queue
-    // instead of clumping together.
-    const spread = (list) => {
-      const buckets = list
-        .filter((d) => d.remaining > 0)
-        .map((dish) => {
-          const entries = [];
-          for (let i = 0; i < dish.remaining; i++) {
-            entries.push({ key: `${dish.id}-${i}`, dish, index: i });
-          }
-          return entries;
-        });
-      // Fisher–Yates shuffle of the dish order.
-      for (let i = buckets.length - 1; i > 0; i--) {
-        const j = Math.floor(Math.random() * (i + 1));
-        [buckets[i], buckets[j]] = [buckets[j], buckets[i]];
-      }
-      const queue = [];
-      const maxLen = buckets.reduce((m, b) => Math.max(m, b.length), 0);
-      for (let r = 0; r < maxLen; r++) {
-        for (let k = 0; k < buckets.length; k++) {
-          const entry = buckets[(r + k) % buckets.length][r];
-          if (entry) queue.push(entry);
-        }
-      }
-      return queue;
-    };
-    // The rotation queue. The quicker speed tiers are dealt in
-    // sparingly while any slower dish still has servings. First the
-    // normal and fast spreads are merged two normal entries to one
-    // fast entry, so fast dishes take only about a third of the
-    // rotation slots no matter how many servings they have. Then the
-    // very-fast spread is merged into that queue eight entries to one,
-    // so a very-fast dish takes only one slot in nine — on a phone,
-    // where a screen holds 3 balloons, that is one very-fast balloon
-    // in three screens' worth of balloons. In each merge, once the
-    // slower entries are dealt out the rest of the quicker tier
-    // follows at full density: a tier rotates at full frequency only
-    // once it is the only one remaining.
-    const speedOf = (d) => d.float_speed ?? 'normal';
-    const normalEntries = spread(dishes.filter((d) => speedOf(d) === 'normal'));
-    const fastEntries = spread(dishes.filter((d) => speedOf(d) === 'fast'));
-    const veryFastEntries = spread(dishes.filter((d) => speedOf(d) === 'very_fast'));
-    // Merge `sparse` into `main` at one sparse entry per `per` main
-    // entries. If either side is empty the other is the whole queue;
-    // once the main entries run out, the sparse remainder is appended
-    // at full density.
-    const mergeSparing = (main, sparse, per) => {
-      if (main.length === 0 || sparse.length === 0) {
-        return [...main, ...sparse];
-      }
-      const out = [];
-      let mi = 0;
-      let si = 0;
-      while (mi < main.length || si < sparse.length) {
-        for (let k = 0; k < per && mi < main.length; k++) {
-          const item = main[mi++];
-          if (item) out.push(item);
-        }
-        if (mi >= main.length) {
-          // Main entries dealt out — the rest of the queue is the
-          // sparse tier at full density.
-          while (si < sparse.length) {
-            const item = sparse[si++];
-            if (item) out.push(item);
-          }
-          break;
-        }
-        // The sparse tier can run out first (fewer fast servings than
-        // the deal needs): never push past its end, or an undefined
-        // entry lands in the queue and the whole guest view crashes to
-        // a blank page when the queue is read.
-        const item = sparse[si++];
-        if (item) out.push(item);
-      }
-      return out;
-    };
-    return mergeSparing(
-      mergeSparing(normalEntries, fastEntries, 2),
-      veryFastEntries,
-      8,
-    );
+  const balloons = useMemo(
+    () => buildBalloonQueue(dishes),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [signature]);
+    [signature]
+  );
 
   const pages = Math.max(1, Math.ceil(balloons.length / mountLimit));
   const [wave, setWave] = useState(0);
@@ -386,11 +504,14 @@ export default function BalloonField({ dishes, onPop, pinnedDishId = null, formO
   // path, so a dish never floats the same route twice in a row.
   // pathSaltsRef bumps each time a balloon leaves the sky, so when it
   // rotates back in later it starts on a different path from the one
-  // it had last time. Both fold into the balloon's seed AND into its
-  // React key (see the render below), so completing a lap or rotating
-  // back in remounts the balloon and its rise animation restarts
-  // carrying the freshly dealt path. Restarting matters: updating the
-  // CSS variables on an already-running animation is not enough,
+  // it had last time. The lap handler also moves the balloon into the
+  // empty lane (slotByKeyRef, see dealSlotForLap), so the re-deal is
+  // a whole lane away, not a re-jitter inside the same lane. All
+  // three fold into the balloon's seed AND into its React key (see
+  // the render below), so completing a lap or rotating back in
+  // remounts the balloon and its rise animation restarts carrying the
+  // freshly dealt path. Restarting matters: updating the CSS
+  // variables on an already-running animation is not enough,
   // because the browser resolves the drift baked into the rise
   // keyframes from the values the animation started with — without
   // the remount a balloon traces its first route every lap, which is
@@ -401,6 +522,13 @@ export default function BalloonField({ dishes, onPop, pinnedDishId = null, formO
   const lapsRef = useRef(new Map());
   const pathSaltsRef = useRef(new Map());
   const [, setLapTick] = useState(0);
+  // Lane slots — the path identity (see pathSeedFor / dealSlotForLap):
+  // which lane slot each visible balloon is flying, which slot each
+  // dish last flew, and which dish last flew each slot (for the
+  // no-immediate-repeat release rule).
+  const slotByKeyRef = useRef(new Map());
+  const lastPathByDishRef = useRef(new Map());
+  const pathLastDishRef = useRef(new Map());
   // Keys of the balloons mounted on the previous render, so the effect
   // below can tell which balloons just left the sky.
   const prevVisibleRef = useRef(new Set());
@@ -455,6 +583,21 @@ export default function BalloonField({ dishes, onPop, pinnedDishId = null, formO
     }
   }
 
+  // Deal lane slots for this render's visible set: one more lane
+  // than balloons, so one lane always stands empty and a balloon
+  // finishing a lap has an empty lane to move into (see
+  // dealSlotForLap). Runs after the pinned adjustment, so the pinned
+  // balloon gets a slot too.
+  const slotCount = visible.length + 1;
+  assignSlotsForVisible(
+    visible,
+    slotByKeyRef.current,
+    lastPathByDishRef.current,
+    pathLastDishRef.current,
+    Math.random,
+    slotCount
+  );
+
   // A balloon that just left the sky gets a fresh path salt (and its
   // lap count resets), so the next time it rotates back in it floats a
   // different route. Runs after every render; only balloons that
@@ -466,6 +609,11 @@ export default function BalloonField({ dishes, onPop, pinnedDishId = null, formO
       if (!now.has(key)) {
         lapsRef.current.delete(key);
         pathSaltsRef.current.set(key, (pathSaltsRef.current.get(key) ?? 0) + 1);
+        // Free its lane slot, so the slot can be dealt to another
+        // balloon — but keep the dish's last-path record (and which
+        // dish last flew the slot), which is what the no-repeat
+        // release rule reads.
+        slotByKeyRef.current.delete(key);
       }
     }
     // Cooldown clock: a serving that just entered the sky starts (or
@@ -618,23 +766,17 @@ export default function BalloonField({ dishes, onPop, pinnedDishId = null, formO
           const entryKey = b.key;
           const lap = lapsRef.current.get(entryKey) ?? 0;
           const salt = pathSaltsRef.current.get(entryKey) ?? 0;
-          // The seed folds in the balloon's lap count and its return
-          // salt, so every lap and every return to the sky deals a
-          // fresh random path — a dish never floats the same route twice.
-          const seed =
-            b.dish.id * 1009 +
-            b.index * 917 +
-            i * 131 +
-            lap * 7919 +
-            salt * 31337;
-          // One lane per visible balloon, spread evenly across the sky.
-          // The lane centre is clamped so the balloon never hangs off the
-          // panel edge, and the sideways drift is capped to the slack
-          // inside the lane (lane width minus balloon width), so a balloon
-          // can never slide into its neighbour — even on a phone.
-          const laneWidthPct = 100 / visible.length;
-          const laneCenter = ((i + 0.5) * 100) / visible.length;
-          const laneWidthPx = skyWidth / visible.length;
+          // The lane slot IS the balloon's path (line): the seed folds
+          // in the dealt slot, the lap count and the return salt, so
+          // every lap and every return to the sky deals a fresh path —
+          // and the no-repeat rule (dealSlotForLap) guarantees the
+          // slot differs from the dish's last one, so successive laps
+          // start a whole lane apart instead of at the same spot.
+          // (The old code seeded from the array index `i`, which is
+          // stable within a wave — so the start only jittered by
+          // ~±0.5pt around the same lane centre, lap after lap.)
+          const slot = slotByKeyRef.current.get(entryKey) ?? i;
+          const seed = pathSeedFor({ dishId: b.dish.id, index: b.index, slot, lap, salt });
           // Slightly smaller balloons on phones, where the sky is narrow;
           // on very narrow phones they shrink to 64px so the spare
           // balloon still fits side by side with the rest.
@@ -644,27 +786,21 @@ export default function BalloonField({ dishes, onPop, pinnedDishId = null, formO
               : tier === 'phone'
                 ? Math.round(64 + rand01(seed + 15) * 20)
                 : Math.round(84 + rand01(seed + 15) * 34);
-          const halfPct = (size / 2 / skyWidth) * 100;
+          // One lane per slot, spread evenly across the sky — one more
+          // lane than balloons, so one lane always stands empty. The
+          // lane centre is clamped so the balloon never hangs off the
+          // panel edge, and the sideways drift is capped to the slack
+          // inside the lane (lane width minus balloon width), so a balloon
+          // can never slide into its neighbour — even on a phone.
           // The starting spot is re-dealt with the path: the balloon
           // may start anywhere within the free slack of its lane
           // (lane width minus the balloon's own width), not just at
-          // the lane centre — a balloon alone in the sky has the whole
-          // panel as its lane, so its route can start well away from
-          // the middle instead of rising up the same centre line every
-          // lap. (The app deals this slack from its fixed balloon
-          // width; here the rendered balloon is `size` wide, so the
-          // slack is measured from that.) The sideways drift below is
-          // capped by whatever slack this start offset leaves unused,
-          // so start offset + drift together can never carry the
-          // balloon into a neighbouring lane.
-          const laneSlackPx = Math.max(0, laneWidthPx - size);
-          const startJitterPx =
-            (rand01(seed + 1) - 0.5) * 2 * (laneSlackPx / 2) * 0.55;
-          const lane = clamp(
-            laneCenter + (startJitterPx / skyWidth) * 100,
-            halfPct,
-            100 - halfPct
-          );
+          // the lane centre. The sideways drift below is capped by
+          // whatever slack this start offset leaves unused, so start
+          // offset + drift together can never carry the balloon into
+          // a neighbouring lane.
+          const { lane, halfPct, laneSlackPx, laneWidthPx, laneWidthPct, startJitterPx } =
+            laneStartFor({ seed, slot, slotCount, skyWidth, size });
           const maxDriftPct = Math.max(0, laneWidthPct / 2 - halfPct);
           // Per-dish float speed, set by the admin for THIS dish:
           // normal is a gentle rise, fast is quicker, and very_fast
@@ -774,6 +910,25 @@ export default function BalloonField({ dishes, onPop, pinnedDishId = null, formO
                 // balloon whose poppingKey matches; here the popped
                 // set is the equivalent marker.)
                 if (popped.has(entryKey)) return;
+                // No-immediate-repeat: move into a lane no balloon is
+                // flying (preferring one released for this dish), then
+                // remount on the new line. The move is recorded before
+                // the lap count bumps, so the remount carries the new
+                // slot in its seed. The other balloons keep their
+                // lanes — only this balloon remounts, so nothing
+                // teleports mid-flight.
+                const move = dealSlotForLap({
+                  dishId: b.dish.id,
+                  visible,
+                  slotByKey: slotByKeyRef.current,
+                  pathLastDish: pathLastDishRef.current,
+                  slotCount,
+                });
+                if (move) {
+                  slotByKeyRef.current.set(entryKey, move.slot);
+                  lastPathByDishRef.current.set(b.dish.id, move.slot);
+                  pathLastDishRef.current.set(move.slot, b.dish.id);
+                }
                 lapsRef.current.set(
                   entryKey,
                   (lapsRef.current.get(entryKey) ?? 0) + 1

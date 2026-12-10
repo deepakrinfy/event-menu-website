@@ -33,6 +33,17 @@
  *    very-fast dishes (<= 4px)
  *  - fresh paths: the seed folds in a per-lap count and a return salt,
  *    bumped when a balloon leaves the sky
+ *  - no-immediate-repeat path rule (Dec 10, Bug 2): a balloon's path is
+ *    its lane slot, and the sky deals one more lane than balloons, so
+ *    a balloon finishing a lap moves into the empty lane — never the
+ *    lane it just flew. laneStartFor puts successive laps a whole
+ *    lane apart (>8pp observed start difference); assignSlotsForVisible
+ *    deals unique slots with one left free and never re-deals a dish
+ *    its last lane unless another dish has flown it since;
+ *    dealSlotForLap prefers a released lane and falls back to any
+ *    free lane so the sky never stalls; a 200-lap simulation holds
+ *    one-balloon-per-lane and different-lane successive laps; the
+ *    rendered --leftA starts are all a lane apart
  *  - speed weighting: with 6 normal + 6 fast dishes (1 serving each),
  *    the desktop visible set is 5 normal + 2 fast (fast takes about
  *    one slot in three); with 6 normal + 6 fast + 6 very-fast dishes,
@@ -101,10 +112,17 @@ function styleVar(style, name) {
     entry,
     `import React from 'react';
 import { renderToString } from 'react-dom/server';
-import BalloonField from ${JSON.stringify(path.join(ROOT, 'client', 'src', 'components', 'BalloonField.jsx'))};
+import BalloonField, {
+  pathSeedFor,
+  laneStartFor,
+  dealSlotForLap,
+  assignSlotsForVisible,
+  buildBalloonQueue,
+} from ${JSON.stringify(path.join(ROOT, 'client', 'src', 'components', 'BalloonField.jsx'))};
 export function renderField(dishes, pinnedDishId, formOpen) {
   return renderToString(React.createElement(BalloonField, { dishes, onPop: () => {}, pinnedDishId, formOpen }));
 }
+export { pathSeedFor, laneStartFor, dealSlotForLap, assignSlotsForVisible, buildBalloonQueue };
 `
   );
   try {
@@ -124,7 +142,7 @@ export function renderField(dishes, pinnedDishId, formOpen) {
       addEventListener: () => {},
       removeEventListener: () => {},
     };
-    const { renderField } = require(bundle);
+    const { renderField, pathSeedFor, laneStartFor, dealSlotForLap, assignSlotsForVisible, buildBalloonQueue } = require(bundle);
 
     const makeDishes = (count, speed = 'normal', servings = 1, startId = 1) =>
       Array.from({ length: count }, (_, i) => ({
@@ -252,6 +270,25 @@ export function renderField(dishes, pinnedDishId, formOpen) {
     check('seed folds in the lap count', fieldSrc.includes('lap * 7919'));
     check('seed folds in the return salt', fieldSrc.includes('salt * 31337'));
     check('salt bumps when a balloon leaves the sky', fieldSrc.includes('pathSaltsRef.current.set'));
+    // No-repeat wiring (Dec 10, Bug 2): the lane slot is the path.
+    check(
+      'slot refs exist (slotByKey, lastPathByDish, pathLastDish)',
+      fieldSrc.includes('slotByKeyRef') &&
+        fieldSrc.includes('lastPathByDishRef') &&
+        fieldSrc.includes('pathLastDishRef')
+    );
+    check('render deals lane slots for the visible set', fieldSrc.includes('assignSlotsForVisible('));
+    check('sky deals one more lane than balloons', fieldSrc.includes('const slotCount = visible.length + 1;'));
+    check(
+      'render seeds the path from the dealt slot',
+      fieldSrc.includes('pathSeedFor({ dishId: b.dish.id, index: b.index, slot, lap, salt })')
+    );
+    check(
+      'render starts the balloon from its slot lane',
+      fieldSrc.includes('laneStartFor({ seed, slot, slotCount, skyWidth, size })')
+    );
+    check('lap handler moves the balloon into a free lane', fieldSrc.includes('dealSlotForLap({'));
+    check('departed balloons free their lane slot', fieldSrc.includes('slotByKeyRef.current.delete(key);'));
 
     // Per-lap re-deal (Dec 9, Dish 5 repeating its route): merely
     // updating the running animation's CSS variables left a balloon
@@ -311,8 +348,12 @@ export function renderField(dishes, pinnedDishId, formOpen) {
       return { size, laneSlackPx, startJitterPx, lane, maxDriftPx, driftPx, riseSeconds, zig, sway };
     };
     const phoneSky = 358; // 390px viewport, panel fallback width
+    // The sky deals one more lane than balloons (Dec 10, Bug 2), so a
+    // lone balloon has 2 lanes and alternates between them lap to lap
+    // (slot = lap % 2, as the lap handler deals); the replay follows
+    // that, so the spread comes from the lane change, not just jitter.
     const loneLaps = Array.from({ length: 10 }, (_, lap) =>
-      replayPath(5, 0, 0, lap, 0, phoneSky, 1, 'very_fast')
+      replayPath(5, 0, lap % 2, lap, 0, phoneSky, 2, 'very_fast')
     );
     const loneStarts = loneLaps.map((p) => p.lane);
     const loneSpread = Math.max(...loneStarts) - Math.min(...loneStarts);
@@ -370,17 +411,18 @@ export function renderField(dishes, pinnedDishId, formOpen) {
 
     // Lane separation on a 4-balloon phone menu: each balloon's start
     // must stay inside its own lane, so starts never cross into a
-    // neighbour's lane even though each lap re-deals them.
+    // neighbour's lane even though each lap re-deals them. Five lanes
+    // for four balloons (one spare), so each lane is 20% of the sky.
     const fourMenu = [
       { id: 1, speed: 'normal' },
       { id: 2, speed: 'fast' },
       { id: 3, speed: 'very_fast' },
       { id: 4, speed: 'normal' },
     ];
-    const fourStarts = fourMenu.map((d, slot) => replayPath(d.id, 0, slot, 0, 0, phoneSky, 4, d.speed).lane);
+    const fourStarts = fourMenu.map((d, slot) => replayPath(d.id, 0, slot, 0, 0, phoneSky, 5, d.speed).lane);
     check(
       'each start stays inside its own lane',
-      fourStarts.every((lane, slot) => lane > slot * 25 && lane < (slot + 1) * 25),
+      fourStarts.every((lane, slot) => lane > slot * 20 && lane < (slot + 1) * 20),
       `starts ${fourStarts.map((s) => s.toFixed(1)).join(', ')}`
     );
     check(
@@ -388,6 +430,300 @@ export function renderField(dishes, pinnedDishId, formOpen) {
       fourStarts.every((lane, i) => i === 0 || lane > fourStarts[i - 1]),
       `starts ${fourStarts.map((s) => s.toFixed(1)).join(', ')}`
     );
+
+    // No-immediate-repeat path rule (Dec 10, Bug 2): the same dish
+    // kept flying the same line because the path was seeded from the
+    // array index, stable within a wave — the start only jittered
+    // ~±0.5pp around the same lane centre, lap after lap (live probe:
+    // Chicken Biriyani at ~27–28% on three separate laps). A
+    // balloon's path is now its lane slot, and the sky deals one more
+    // lane than balloons, so a balloon finishing a lap moves into the
+    // empty lane. These checks drive the real exported helpers and
+    // assert on observed start positions, not internal state.
+    const slotSeed = (dishId, index, slot, lap, salt) =>
+      pathSeedFor({ dishId, index, slot, lap, salt });
+    // Same slot across laps: the start barely moves (the old-bug
+    // mechanism — this is what the probe saw). Desktop sky 828px,
+    // 8 lanes, 90px balloon.
+    const sameSlotStarts = Array.from({ length: 6 }, (_, lap) => {
+      const seed = slotSeed(77, 0, 2, lap, 0);
+      return laneStartFor({ seed, slot: 2, slotCount: 8, skyWidth: 828, size: 90 }).lane;
+    });
+    const sameSlotSpread = Math.max(...sameSlotStarts) - Math.min(...sameSlotStarts);
+    check(
+      'same slot across laps barely moves the start (old-bug mechanism, <= 2pp)',
+      sameSlotSpread <= 2,
+      `starts ${sameSlotStarts.map((s) => s.toFixed(2)).join(', ')} (spread ${sameSlotSpread.toFixed(2)}pp)`
+    );
+    // Different slots: successive laps start a whole lane apart.
+    const slotStarts = [0, 1, 2, 3, 4, 5, 6, 7].map((slot) => {
+      const seed = slotSeed(77, 0, slot, 0, 0);
+      return laneStartFor({ seed, slot, slotCount: 8, skyWidth: 828, size: 90 }).lane;
+    });
+    const slotGaps = slotStarts.slice(1).map((s, i) => s - slotStarts[i]);
+    check(
+      'adjacent slots start a whole lane apart (> 8pp)',
+      slotGaps.every((g) => g > 8),
+      `starts ${slotStarts.map((s) => s.toFixed(1)).join(', ')}`
+    );
+    check(
+      'lane centres are one lane width apart (12.5pp at 8 lanes)',
+      Math.abs(slotStarts[1] - slotStarts[0] - 12.5) < 2,
+      `gap ${(slotStarts[1] - slotStarts[0]).toFixed(2)}pp`
+    );
+
+    const mulberry32 = (seed) => {
+      let a = seed >>> 0;
+      return () => {
+        a |= 0;
+        a = (a + 0x6d2b79f5) | 0;
+        let t = Math.imul(a ^ (a >>> 15), 1 | a);
+        t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+        return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+      };
+    };
+    const entryOf = (dish, index) => ({ key: `${dish.id}-${index}`, dish, index });
+
+    // Slot dealing: unique slots, one left free.
+    const sevenDishes = makeDishes(7);
+    const sevenVisible = sevenDishes.map((d) => entryOf(d, 0));
+    const slotByKey = new Map();
+    const lastPathByDish = new Map();
+    const pathLastDish = new Map();
+    assignSlotsForVisible(sevenVisible, slotByKey, lastPathByDish, pathLastDish, mulberry32(11));
+    const dealtSlots = sevenVisible.map((e) => slotByKey.get(e.key));
+    check(
+      '7 balloons deal 7 unique slots in 0..7 (one lane left free)',
+      new Set(dealtSlots).size === 7 && dealtSlots.every((s) => s >= 0 && s <= 7),
+      `slots ${dealtSlots.join(',')}`
+    );
+    const freeSlot = [0, 1, 2, 3, 4, 5, 6, 7].find((s) => !dealtSlots.includes(s));
+    check('exactly one lane stands empty', freeSlot !== undefined, `free slot ${freeSlot}`);
+
+    // A returning dish is not re-dealt its last lane when a released
+    // lane is free: the other six balloons hold slots 0,1,3,4,5,6,
+    // so the free lanes are 2 and 7. Dish 3's last lane is 2
+    // (unreleased — dish 3 last flew it); lane 7 was last flown by
+    // dish 5 (released for dish 3). Dish 3 must take lane 7.
+    const retSlots = new Map([
+      ['1-0', 0],
+      ['2-0', 1],
+      ['4-0', 3],
+      ['5-0', 4],
+      ['6-0', 5],
+      ['7-0', 6],
+    ]);
+    const retLastPath = new Map([[3, 2]]);
+    const retPathLast = new Map([
+      [2, 3],
+      [7, 5],
+    ]);
+    assignSlotsForVisible(sevenVisible, retSlots, retLastPath, retPathLast, mulberry32(5), 8);
+    check(
+      'returning dish takes the released lane, not its last lane',
+      retSlots.get('3-0') === 7,
+      `dish 3 dealt slot ${retSlots.get('3-0')}`
+    );
+    // Fallback: the only free lane is dish 3's own last lane (dish 1
+    // holds slot 0, two lanes total, dish 3's last lane is 1 and
+    // nobody has flown it since) — the deal still hands dish 3 that
+    // lane instead of stalling.
+    const fbSlots = new Map([['1-0', 0]]);
+    const fbLastPath = new Map([[3, 1]]);
+    const fbPathLast = new Map([[1, 3]]);
+    const fbVisible = [entryOf(sevenDishes[2], 0), entryOf(sevenDishes[0], 0)];
+    assignSlotsForVisible(fbVisible, fbSlots, fbLastPath, fbPathLast, mulberry32(5), 2);
+    check(
+      'returning dish still gets a lane when only its last lane is free (fallback)',
+      fbSlots.get('3-0') === 1,
+      `dish 3 dealt slot ${fbSlots.get('3-0')}`
+    );
+    // Single dish in play: still deals a lane, sky never stalls.
+    const soloSlots = new Map();
+    assignSlotsForVisible(
+      [entryOf(sevenDishes[0], 0)],
+      soloSlots,
+      new Map(),
+      new Map(),
+      mulberry32(5)
+    );
+    check(
+      'single dish still gets a lane (one of two)',
+      soloSlots.get('1-0') === 0 || soloSlots.get('1-0') === 1,
+      `solo slot ${soloSlots.get('1-0')}`
+    );
+
+    // Lap dealing: prefer a released lane, fall back to any free lane,
+    // null when none free. 7 balloons in slots 0..6, lane 7 free.
+    const lapSlots = new Map(sevenVisible.map((e, i) => [e.key, i]));
+    const lapLastDish = new Map([[7, 1]]); // lane 7 last flown by dish 1
+    const moveReleased = dealSlotForLap({
+      dishId: 2,
+      visible: sevenVisible,
+      slotByKey: lapSlots,
+      pathLastDish: lapLastDish,
+      slotCount: 8,
+      rng: mulberry32(3),
+    });
+    check(
+      'lap move takes the released free lane',
+      moveReleased !== null && moveReleased.slot === 7,
+      `got ${moveReleased && moveReleased.slot}`
+    );
+    const moveFallback = dealSlotForLap({
+      dishId: 1,
+      visible: sevenVisible,
+      slotByKey: lapSlots,
+      pathLastDish: lapLastDish,
+      slotCount: 8,
+      rng: mulberry32(3),
+    });
+    check(
+      'lap move falls back to the unreleased free lane (never stalls)',
+      moveFallback !== null && moveFallback.slot === 7,
+      `got ${moveFallback && moveFallback.slot}`
+    );
+    const moveNone = dealSlotForLap({
+      dishId: 2,
+      visible: sevenVisible,
+      slotByKey: lapSlots,
+      pathLastDish: lapLastDish,
+      slotCount: 7,
+      rng: mulberry32(3),
+    });
+    check('lap move returns null when no lane is free', moveNone === null);
+    // Two free lanes: the released one is preferred over the
+    // unreleased one.
+    const lapSlots2 = new Map(sevenVisible.slice(0, 6).map((e, i) => [e.key, i]));
+    const lapLastDish2 = new Map([
+      [6, 2],
+      [7, 4],
+    ]);
+    const moveChoice = dealSlotForLap({
+      dishId: 2,
+      visible: sevenVisible.slice(0, 6),
+      slotByKey: lapSlots2,
+      pathLastDish: lapLastDish2,
+      slotCount: 8,
+      rng: mulberry32(3),
+    });
+    check(
+      'lap move prefers the released lane when two are free',
+      moveChoice !== null && moveChoice.slot === 7,
+      `got ${moveChoice && moveChoice.slot}`
+    );
+
+    // Full lap simulation: 7 dishes, 1 serving each, 8 lanes, 200
+    // laps with a seeded lapper. After every lap the sky must still
+    // hold one balloon per lane, every balloon's successive laps must
+    // be in different lanes, and the observed start x (laneStartFor,
+    // desktop sky) must jump by more than a lane width — the exact
+    // property the live probe found broken (starts repeating within
+    // ~1pp). Whenever a released lane was available the move must
+    // have taken one; when only an unreleased lane was free the
+    // fallback still changes the lane.
+    const simVisible = sevenVisible;
+    const simSlots = new Map();
+    const simLastPath = new Map();
+    const simPathLast = new Map();
+    const simRng = mulberry32(99);
+    assignSlotsForVisible(simVisible, simSlots, simLastPath, simPathLast, simRng);
+    let laneCollisions = 0;
+    let sameLaneRepeats = 0;
+    let smallStartJumps = 0;
+    let fallbackMoves = 0;
+    let releasedIgnored = 0;
+    let nullMoves = 0;
+    const lastStartByKey = new Map();
+    for (let step = 0; step < 200; step++) {
+      const entry = simVisible[Math.floor(simRng() * simVisible.length)];
+      const occupiedBefore = new Set(simVisible.map((e) => simSlots.get(e.key)));
+      const freeBefore = [];
+      for (let s = 0; s < 8; s++) if (!occupiedBefore.has(s)) freeBefore.push(s);
+      const releasedAvailable = freeBefore.some((s) => simPathLast.get(s) !== entry.dish.id);
+      const move = dealSlotForLap({
+        dishId: entry.dish.id,
+        visible: simVisible,
+        slotByKey: simSlots,
+        pathLastDish: simPathLast,
+        slotCount: 8,
+        rng: simRng,
+      });
+      if (!move) {
+        nullMoves++;
+        continue;
+      }
+      const prevSlot = simSlots.get(entry.key);
+      if (move.slot === prevSlot) sameLaneRepeats++;
+      if (simPathLast.get(move.slot) === entry.dish.id) {
+        if (releasedAvailable) releasedIgnored++;
+        else fallbackMoves++;
+      }
+      simSlots.set(entry.key, move.slot);
+      simLastPath.set(entry.dish.id, move.slot);
+      simPathLast.set(move.slot, entry.dish.id);
+      const slotsNow = simVisible.map((e) => simSlots.get(e.key));
+      if (new Set(slotsNow).size !== slotsNow.length) laneCollisions++;
+      const seed = pathSeedFor({ dishId: entry.dish.id, index: 0, slot: move.slot, lap: step, salt: 0 });
+      const start = laneStartFor({ seed, slot: move.slot, slotCount: 8, skyWidth: 828, size: 90 }).lane;
+      const prevStart = lastStartByKey.get(entry.key);
+      if (prevStart !== undefined && Math.abs(start - prevStart) <= 8) smallStartJumps++;
+      lastStartByKey.set(entry.key, start);
+    }
+    check('lap sim: a move is always available (never stalls)', nullMoves === 0, `${nullMoves} null move(s)`);
+    check('lap sim: no two balloons ever share a lane', laneCollisions === 0, `${laneCollisions} collision(s)`);
+    check('lap sim: no balloon repeats its lane on successive laps', sameLaneRepeats === 0, `${sameLaneRepeats} repeat(s)`);
+    check(
+      'lap sim: successive observed starts jump by more than a lane width (> 8pp)',
+      smallStartJumps === 0,
+      `${smallStartJumps} small jump(s)`
+    );
+    check(
+      'lap sim: a released lane is taken whenever one is available',
+      releasedIgnored === 0,
+      `${releasedIgnored} ignored`
+    );
+    check(
+      'lap sim: fallback moves happen (single unreleased lane) and still change the lane',
+      fallbackMoves > 0 && sameLaneRepeats === 0,
+      `${fallbackMoves} fallback move(s)`
+    );
+
+    // Render level: the balloons on screen actually start in different
+    // lanes. Parse --leftA from the rendered HTML.
+    const leftAOf = (html) => {
+      const out = [];
+      const re = /--leftA:([\d.]+)%/g;
+      let m;
+      while ((m = re.exec(html))) out.push(parseFloat(m[1]));
+      return out;
+    };
+    globalThis.window.innerWidth = 1024;
+    const laneHtml = renderField(makeDishes(7), null);
+    const desktopLefts = leftAOf(laneHtml).sort((a, b) => a - b);
+    const desktopGaps = desktopLefts.slice(1).map((v, i) => v - desktopLefts[i]);
+    check(
+      'rendered desktop starts are a lane apart (min gap > 8pp)',
+      desktopLefts.length === 7 && desktopGaps.every((g) => g > 8),
+      `starts ${desktopLefts.map((s) => s.toFixed(1)).join(', ')}`
+    );
+    check(
+      'rendered desktop starts span the sky',
+      desktopLefts.length === 7 &&
+        desktopLefts[0] < 25 &&
+        desktopLefts[desktopLefts.length - 1] > 75,
+      `span ${desktopLefts[0] != null ? desktopLefts[0].toFixed(1) : '?'}–${desktopLefts[desktopLefts.length - 1] != null ? desktopLefts[desktopLefts.length - 1].toFixed(1) : '?'}`
+    );
+    globalThis.window.innerWidth = 360;
+    const phoneLaneHtml = renderField(makeDishes(7), null);
+    const phoneLefts = leftAOf(phoneLaneHtml).sort((a, b) => a - b);
+    const phoneGaps = phoneLefts.slice(1).map((v, i) => v - phoneLefts[i]);
+    check(
+      'rendered phone starts are a lane apart (min gap > 8pp)',
+      phoneLefts.length === 4 && phoneGaps.every((g) => g > 8),
+      `starts ${phoneLefts.map((s) => s.toFixed(1)).join(', ')}`
+    );
+    globalThis.window.innerWidth = 1024;
 
     // Speed weighting: 6 normal + 6 fast dishes, 1 serving each — the
     // desktop visible set must be 5 normal + 2 fast (about one slot

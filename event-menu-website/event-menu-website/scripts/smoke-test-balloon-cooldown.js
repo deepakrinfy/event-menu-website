@@ -29,6 +29,11 @@
  *     to 3 from the no-cooldown pick, and no further
  *   - rotation weighting is preserved: with cooldowns inactive the
  *     picker still deals fast at ~1 in 3 and very-fast at ~1 in 9
+ *   - full-loop regression for the live event 11 ("Christmas Test
+ *     Menu"): with the exact live speed values ("very_fast") and
+ *     remaining counts, driving the real queue builder and picker
+ *     through 180s of waves and 4s polls, a very-fast dish's second
+ *     serving never mounts within 20s of its first
  *   - render level: normal-only menus still show every balloon, and
  *     a fast dish's first serving still mounts on the first render
  *  Req 2 — sold-out strip:
@@ -96,13 +101,14 @@ import BalloonField, {
   pickVisibleSet,
   recordMounts,
   balloonCentreInField,
+  buildBalloonQueue,
   FAST_COOLDOWN_MS,
   VERY_FAST_COOLDOWN_MS,
 } from ${JSON.stringify(path.join(ROOT, 'client', 'src', 'components', 'BalloonField.jsx'))};
 export function renderField(dishes, pinnedDishId, formOpen) {
   return renderToString(React.createElement(BalloonField, { dishes, onPop: () => {}, pinnedDishId, formOpen }));
 }
-export { cooldownMsFor, cooldownActiveFor, pickVisibleSet, recordMounts, balloonCentreInField, FAST_COOLDOWN_MS, VERY_FAST_COOLDOWN_MS };
+export { cooldownMsFor, cooldownActiveFor, pickVisibleSet, recordMounts, balloonCentreInField, buildBalloonQueue, FAST_COOLDOWN_MS, VERY_FAST_COOLDOWN_MS };
 `
   );
   try {
@@ -129,6 +135,7 @@ export { cooldownMsFor, cooldownActiveFor, pickVisibleSet, recordMounts, balloon
       pickVisibleSet,
       recordMounts,
       balloonCentreInField,
+      buildBalloonQueue,
       FAST_COOLDOWN_MS,
       VERY_FAST_COOLDOWN_MS,
     } = require(bundle);
@@ -321,6 +328,99 @@ export { cooldownMsFor, cooldownActiveFor, pickVisibleSet, recordMounts, balloon
       'very-fast: second serving mounts at exactly 20,000ms',
       picked.some((v) => v.dish.id === 7 && v.index === 1),
       dishIds(picked)
+    );
+
+    // Full-loop regression, Bug 1 (live event 11, "Christmas Test
+    // Menu"): the exact menu the user tested on kittiyaalooty.com,
+    // with the exact speed values the live API returns ("very_fast"
+    // with an underscore) and the exact remaining counts. Dish ids
+    // below are stand-ins; what matters is the speed strings and
+    // the counts. The cooldown must be active here (9 dishes with
+    // servings, normal-speed dishes among them), so a very-fast
+    // dish's second serving must never mount within 20s of its
+    // first. Drives the real queue builder plus the real picker
+    // through 180s of waves (15s) and 4s poll re-renders, at
+    // desktop (7) and phone (4) mount limits, over several
+    // shuffles. A wiring defect (e.g. the picker seeing "very
+    // fast" instead of "very_fast") would mount the second serving
+    // in the next wave, 15s after the first.
+    const event11 = () => [
+      { ...dish(1, 'normal', 1), name: 'Chicken Fry' },
+      { ...dish(2, 'normal', 1), name: 'Gobi Manchurian' },
+      { ...dish(3, 'normal', 4), name: 'Naan' },
+      { ...dish(4, 'normal', 5), name: 'Mutton Curry' },
+      { ...dish(5, 'normal', 2), name: 'Egg Roast' },
+      { ...dish(6, 'normal', 2), name: 'Paneer Butter Masala' },
+      { ...dish(7, 'normal', 3), name: 'Chicken Biriyani' },
+      { ...dish(8, 'normal', 0), name: 'Veg Biriyani', total_servings: 1 },
+      { ...dish(9, 'fast', 0), name: 'Raita', total_servings: 1 },
+      { ...dish(10, 'very_fast', 1), name: 'Ice cream' },
+      { ...dish(11, 'very_fast', 2), name: 'Pickle Snacks & Soda' },
+    ];
+    check(
+      'event 11: cooldown is active (9 dishes with servings, normal present)',
+      cooldownActiveFor(event11()) === true
+    );
+    const mulberry32 = (seed) => {
+      let a = seed >>> 0;
+      return () => {
+        a |= 0;
+        a = (a + 0x6d2b79f5) | 0;
+        let t = Math.imul(a ^ (a >>> 15), 1 | a);
+        t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+        return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+      };
+    };
+    let vfViolations = 0;
+    let vfSecondMounts = 0;
+    let loopMinSky = Infinity;
+    for (let seed = 1; seed <= 5; seed++) {
+      for (const mountLimit of [7, 4]) {
+        const menu = event11();
+        const queue = buildBalloonQueue(menu, mulberry32(seed));
+        const sim = makeSim({
+          entries: queue,
+          count: mountLimit,
+          cooldownActive: cooldownActiveFor(menu),
+        });
+        const mountsByDish = new Map(); // dishId -> [{ index, at }]
+        let prevKeys = new Set();
+        for (let t = 0; t <= 180000; t += 1000) {
+          const wave = Math.floor(t / 15000);
+          const start = queue.length === 0 ? 0 : (wave * mountLimit) % queue.length;
+          const visible = sim.pick({ start, now: t });
+          loopMinSky = Math.min(loopMinSky, visible.length);
+          for (const v of visible) {
+            const key = `${v.dish.id}-${v.index}`;
+            if (prevKeys.has(key)) continue;
+            const mounts = mountsByDish.get(v.dish.id) || [];
+            const last = mounts.length > 0 ? mounts[mounts.length - 1] : null;
+            if (last && last.index !== v.index) {
+              const cd = cooldownMsFor(v.dish);
+              if (t - last.at < cd) vfViolations++;
+              else if (v.dish.float_speed === 'very_fast') vfSecondMounts++;
+            }
+            mounts.push({ index: v.index, at: t });
+            mountsByDish.set(v.dish.id, mounts);
+          }
+          prevKeys = new Set(visible.map((v) => `${v.dish.id}-${v.index}`));
+        }
+      }
+    }
+    check(
+      'event 11 full loop: no very-fast serving mounts within 20s of a different serving (5 shuffles x 2 mount limits x 180s)',
+      vfViolations === 0,
+      `${vfViolations} violation(s)`
+    );
+    check(
+      'event 11 full loop: the very-fast second serving does mount eventually (test is not vacuous)',
+      vfSecondMounts > 0,
+      `${vfSecondMounts} second-serving mount(s)`
+    );
+    check(
+      'event 11 full loop: sky never thins below the mount limit',
+      loopMinSky >= 4,
+      `min ${loopMinSky}`
     );
 
     // Two servings of one dish never mount in the same pick.

@@ -1,0 +1,11 @@
+# Dependencies — install with `npm install`
+node_modules/
+
+# Local secrets — never commit
+.env
+
+# Local SQLite database file (local dev only)
+data.db
+
+# Built client — regenerated with `npm run build`
+client/dist/
